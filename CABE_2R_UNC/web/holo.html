@@ -81,6 +81,25 @@
       letter-spacing: 0.6px;
       text-transform: uppercase;
     }
+    .xr-cta {
+      width: 100%;
+      margin-bottom: 10px;
+      padding: 10px 12px;
+      font-weight: 700;
+      font-size: 13px;
+      background: linear-gradient(135deg, rgba(34, 211, 238, 0.25), rgba(255, 106, 26, 0.22));
+      border-color: var(--accent);
+    }
+    .xr-cta:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+      border-color: var(--border);
+    }
+    body.xr-active .hud-panel {
+      max-height: 36vh;
+      background: rgba(4, 11, 20, 0.58);
+    }
+    body.xr-active .hint-bottom { display: none; }
     .tag {
       font: 700 10.5px ui-monospace, SFMono-Regular, Menlo, monospace;
       letter-spacing: 0.8px;
@@ -231,7 +250,7 @@
   <div class="hud-top">
     <div class="brand-pill">
       <b>Parallax // Holo-2R</b>
-      <span class="tag">Fase A · 60 FPS</span>
+      <span class="tag" id="phase-tag">Fase B · WebXR + 60 FPS</span>
     </div>
     <a class="back-link" href="index.html">← Prácticas 01–03</a>
   </div>
@@ -248,6 +267,8 @@
     </div>
 
     <div id="status-bar" class="status-bar ok">2 SOLUCIONES · CODO ABAJO</div>
+
+    <button type="button" id="btn-xr" class="xr-cta" disabled>Comprobando WebXR…</button>
 
     <div class="btn-grid">
       <button type="button" id="btn-flip">Invertir codo</button>
@@ -395,6 +416,7 @@
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.xr.enabled = true;
     stage.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -786,15 +808,187 @@
       applyLinkSliders();
     };
 
-    // --- Bucle de animación a 60 fps ---
+    // --- Fase B: WebXR immersive-ar + Hit-Test + Hand Tracking (XRHand pinch-to-grab) ---
+    const btnXr = document.getElementById('btn-xr');
+    const phaseTag = document.getElementById('phase-tag');
+    let xrSession = null;
+    let hitTestSource = null;
+    let hitTestRequested = false;
+    let xrPlaced = false;
+
+    const reticle = new THREE.Mesh(
+      new THREE.RingGeometry(0.045, 0.06, 32).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }),
+    );
+    reticle.matrixAutoUpdate = false;
+    reticle.visible = false;
+    scene.add(reticle);
+
+    // Manos WebXR (XRHand) y marcadores de pellizco (pinch)
+    const xrHands = [renderer.xr.getHand(0), renderer.xr.getHand(1)];
+    const pinchDots = xrHands.map((hand) => {
+      scene.add(hand);
+      const dot = new THREE.Mesh(
+        new THREE.SphereGeometry(0.011, 14, 14),
+        new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.85 }),
+      );
+      dot.visible = false;
+      scene.add(dot);
+      return dot;
+    });
+    const xrPinchMid = new THREE.Vector3();
+    const xrLocalPt = new THREE.Vector3();
+
+    // Controladores WebXR (tap en pantalla en Android o gatillo en visor)
+    const xrController = renderer.xr.getController(0);
+    xrController.addEventListener('select', () => {
+      if (xrSession && reticle.visible && !xrPlaced) {
+        workspaceRoot.position.setFromMatrixPosition(reticle.matrix);
+        workspaceRoot.visible = true;
+        reticle.visible = false;
+        xrPlaced = true;
+        btnXr.textContent = 'Salir de RA';
+      }
+    });
+    scene.add(xrController);
+
+    function updateXrHands() {
+      let pinching = false;
+      for (let i = 0; i < xrHands.length; i++) {
+        const joints = xrHands[i].joints;
+        const thumb = joints && joints['thumb-tip'];
+        const index = joints && joints['index-finger-tip'];
+        const dot = pinchDots[i];
+        if (thumb && index && thumb.visible && index.visible) {
+          const dist = thumb.position.distanceTo(index.position);
+          xrPinchMid.copy(thumb.position).add(index.position).multiplyScalar(0.5);
+          dot.position.copy(xrPinchMid);
+          dot.visible = true;
+          const isPinch = dist < 0.028;
+          dot.material.color.setHex(isPinch ? 0xff6a1a : 0x22d3ee);
+          if (isPinch && workspaceRoot.visible) {
+            xrLocalPt.copy(xrPinchMid);
+            workspaceRoot.worldToLocal(xrLocalPt);
+            if (Math.abs(xrLocalPt.y - 0.096) < 0.25) {
+              targetX = Math.max(-45, Math.min(55, xrLocalPt.x / CM));
+              targetY = Math.max(-45, Math.min(45, -xrLocalPt.z / CM));
+              pushTrailPoint(targetX, targetY);
+              pinching = true;
+            }
+          }
+        } else {
+          dot.visible = false;
+        }
+      }
+      handleSphere.scale.setScalar(pinching ? 1.25 : 1.0);
+    }
+
+    async function initWebXRButton() {
+      if (!navigator.xr) {
+        btnXr.textContent = 'RA WebXR no disponible (usa 3D aquí o Quick Look en Prácticas)';
+        btnXr.disabled = true;
+        return;
+      }
+      try {
+        const supported = await navigator.xr.isSessionSupported('immersive-ar');
+        if (supported) {
+          btnXr.textContent = '✦ Entrar en RA / Gafas (WebXR)';
+          btnXr.disabled = false;
+        } else {
+          btnXr.textContent = 'RA WebXR no soportada en este navegador';
+          btnXr.disabled = true;
+        }
+      } catch {
+        btnXr.textContent = 'RA WebXR requiere HTTPS';
+        btnXr.disabled = true;
+      }
+    }
+
+    btnXr.onclick = async () => {
+      if (xrSession) {
+        await xrSession.end();
+        return;
+      }
+      try {
+        const session = await navigator.xr.requestSession('immersive-ar', {
+          requiredFeatures: ['local-floor'],
+          optionalFeatures: ['hit-test', 'hand-tracking', 'dom-overlay'],
+          domOverlay: { root: document.body },
+        });
+        xrSession = session;
+        hitTestSource = null;
+        hitTestRequested = false;
+        xrPlaced = false;
+        document.body.classList.add('xr-active');
+        scene.background = null;
+        controls.enabled = false;
+        // Posición inicial flotante a 55 cm frente al usuario (se reancla si hay hit-test + tap)
+        workspaceRoot.position.set(-0.18, 0.85, -0.55);
+        workspaceRoot.visible = true;
+        btnXr.textContent = 'Salir de RA (toca mesa para anclar)';
+        phaseTag.textContent = 'RA ACTIVA · XRHAND';
+
+        session.addEventListener('end', () => {
+          xrSession = null;
+          hitTestSource = null;
+          hitTestRequested = false;
+          xrPlaced = false;
+          reticle.visible = false;
+          pinchDots.forEach((d) => { d.visible = false; });
+          document.body.classList.remove('xr-active');
+          scene.background = new THREE.Color(isLight ? 0xeef3f6 : 0x040b14);
+          workspaceRoot.position.set(0, 0, 0);
+          workspaceRoot.visible = true;
+          controls.enabled = true;
+          btnXr.textContent = '✦ Entrar en RA / Gafas (WebXR)';
+          phaseTag.textContent = 'Fase B · WebXR + 60 FPS';
+        });
+
+        renderer.xr.setReferenceSpaceType('local-floor');
+        await renderer.xr.setSession(session);
+      } catch (err) {
+        btnXr.textContent = 'No se pudo iniciar WebXR';
+        console.warn('WebXR error:', err);
+      }
+    };
+
+    initWebXRButton();
+
+    // --- Bucle de animación a 60–90 fps (compatible con WebXR) ---
     let curA = 0, curB = Math.PI / 2;
     let curGA = Math.PI / 2, curGB = -Math.PI / 2;
     const clock = new THREE.Clock();
 
-    function animate() {
-      requestAnimationFrame(animate);
+    function renderFrame(_time, frame) {
       const dt = Math.min(clock.getDelta(), 0.05);
       const smooth = 1 - Math.exp(-16 * dt);
+
+      if (frame && xrSession) {
+        const refSpace = renderer.xr.getReferenceSpace();
+        if (!hitTestRequested) {
+          hitTestRequested = true;
+          xrSession.requestReferenceSpace('viewer').then((viewerSpace) => {
+            if (xrSession && xrSession.requestHitTestSource) {
+              xrSession.requestHitTestSource({ space: viewerSpace }).then((src) => {
+                hitTestSource = src;
+              }).catch(() => {});
+            }
+          }).catch(() => {});
+        }
+        if (hitTestSource && !xrPlaced && refSpace) {
+          const hits = frame.getHitTestResults(hitTestSource);
+          if (hits.length > 0) {
+            const pose = hits[0].getPose(refSpace);
+            if (pose) {
+              reticle.visible = true;
+              reticle.matrix.fromArray(pose.transform.matrix);
+            }
+          } else {
+            reticle.visible = false;
+          }
+        }
+        updateXrHands();
+      }
 
       const ik = solveIKGeneral(targetX, targetY, L1, L2);
       const active = (ik.status === 'two' && useElbowUp) ? ik.sol2 : ik.sol1;
@@ -817,11 +1011,9 @@
       handleRing.rotation.z += dt * 1.4;
       floorTarget.position.set(targetX * CM, 0.016, -targetY * CM);
 
-      // Color reactivo del anillo exterior según alcance
       const outOfBounds = ik.status === 'out-max' || ik.status === 'out-min';
       outerRing.material.color.setHex(outOfBounds ? 0xfbbf24 : 0x22d3ee);
 
-      // Telemetría
       mX.textContent = targetX.toFixed(1);
       mY.textContent = targetY.toFixed(1);
       mR.textContent = ik.r.toFixed(1);
@@ -846,18 +1038,19 @@
         statusBar.textContent = 'FUERA DE ALCANCE · r > ' + ik.rMax + ' cm';
       }
 
-      controls.update();
+      if (!xrSession) controls.update();
       renderer.render(scene, camera);
     }
 
     window.addEventListener('resize', () => {
+      if (xrSession) return;
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
     updateRings();
-    animate();
+    renderer.setAnimationLoop(renderFrame);
   </script>
   <script>
     window.addEventListener('error', (e) => {
