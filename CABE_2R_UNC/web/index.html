@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="CABE / 2R · Laboratorio interactivo de cinemática directa en 3D y realidad aumentada para un brazo robótico plano de dos eslabones.">
+  <meta name="description" content="CABE / 2R · Laboratorio interactivo de cinemática directa e inversa en 3D y realidad aumentada para un brazo robótico plano de dos eslabones.">
   <title>CABE • Laboratorio 2R</title>
   <script type="module" src="view.js"></script>
   <style>
@@ -11,7 +11,7 @@
     body {
       margin: auto;
       max-width: 1180px;
-      padding: 0 4vw 36px;
+      padding: 0 4vw 40px;
       background: #f5f6f2;
       color: #102a40;
       font: 16px/1.45 system-ui, -apple-system, sans-serif;
@@ -37,10 +37,10 @@
     }
     main { margin-top: 22px; }
     h1 {
-      font-size: clamp(26px, 3vw, 40px);
-      line-height: 1.06;
-      letter-spacing: -1.3px;
-      margin: 12px 0;
+      font-size: clamp(24px, 2.8vw, 38px);
+      line-height: 1.08;
+      letter-spacing: -1.2px;
+      margin: 10px 0;
     }
     section {
       background: #e1e9ec;
@@ -59,7 +59,7 @@
       border: 1px solid #b5c7cb;
       border-radius: 12px;
       color: inherit;
-      padding: 10px 12px;
+      padding: 9px 12px;
       cursor: pointer;
       transition: background-color .15s ease, border-color .15s ease, transform .1s ease;
     }
@@ -124,14 +124,8 @@
       font-size: 13px;
       flex-wrap: wrap;
     }
-    footer .views {
-      display: flex;
-      gap: 6px;
-    }
-    footer button {
-      font-size: 13px;
-      padding: 7px 10px;
-    }
+    footer .views { display: flex; gap: 6px; }
+    footer button { font-size: 13px; padding: 7px 10px; }
     .legend {
       display: flex;
       flex-wrap: wrap;
@@ -154,21 +148,22 @@
     }
     article { padding: 8px 0 16px; }
     .tabs {
-      display: flex;
-      gap: 6px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 5px;
       background: #e5ecef;
       padding: 4px;
       border-radius: 14px;
       margin-bottom: 14px;
     }
     .tabs button {
-      flex: 1;
       border: 0;
       background: transparent;
-      padding: 8px 10px;
-      font-size: 14px;
+      padding: 8px 6px;
+      font-size: 13px;
       font-weight: 600;
       border-radius: 10px;
+      text-align: center;
     }
     .tabs button[aria-selected="true"] {
       background: #102a40;
@@ -186,10 +181,7 @@
       position: relative;
       text-align: center;
     }
-    .postures b {
-      font-size: 18px;
-      display: block;
-    }
+    .postures b { font-size: 18px; display: block; }
     .postures button[data-found="true"]::after {
       content: "✓";
       position: absolute;
@@ -203,60 +195,47 @@
       color: #7bf0c7;
     }
     #result {
-      padding: 15px 16px;
+      padding: 14px 16px;
       border-radius: 14px;
-      margin: 14px 0 10px;
+      margin: 12px 0 10px;
       border: 1px solid transparent;
       transition: background-color .2s ease, border-color .2s ease;
     }
-    #result.hit {
-      background: #d8f1e8;
-      border-color: #9ad8c1;
-    }
-    #result.miss {
-      background: #e9eff2;
-      border-color: #cad6dd;
-    }
-    #result b {
-      font-size: 24px;
-      display: inline-block;
-      margin: 2px 0;
-    }
-    #result .status {
-      font-size: 14px;
-      font-weight: 600;
-    }
+    #result.hit { background: #d8f1e8; border-color: #9ad8c1; }
+    #result.miss { background: #e9eff2; border-color: #cad6dd; }
+    #result.warn { background: #fef3c7; border-color: #f3d27a; }
+    #result b { font-size: 22px; display: inline-block; margin: 2px 0; }
+    #result .status { font-size: 13.5px; font-weight: 600; }
     #result.hit .status { color: #0d684c; }
     #result.miss .status { color: #456070; }
+    #result.warn .status { color: #8a5300; }
     #progress {
       font-size: 13px;
       color: #365263;
       background: #eef3f5;
       border-radius: 10px;
       padding: 9px 12px;
-      margin: 0 0 14px;
+      margin: 12px 0 0;
     }
     #progress.done {
       background: #e3f5ed;
       color: #0d684c;
       font-weight: 600;
     }
-    .sliders {
+    .card {
       background: #fff;
       border: 1px solid #d5e0e5;
       border-radius: 14px;
-      padding: 14px;
+      padding: 13px 14px;
       margin-bottom: 12px;
     }
-    .slider-row {
-      margin-bottom: 12px;
-    }
-    .slider-row:last-of-type { margin-bottom: 8px; }
+    .slider-row { margin-bottom: 10px; }
+    .slider-row:last-of-type { margin-bottom: 6px; }
     .slider-head {
       display: flex;
       justify-content: space-between;
       font-size: 14px;
-      margin-bottom: 4px;
+      margin-bottom: 3px;
     }
     .slider-head strong {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -267,31 +246,35 @@
       accent-color: #102a40;
       cursor: pointer;
     }
-    .presets {
+    .presets, .ik-sols {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
       margin-top: 8px;
     }
-    .presets button {
-      padding: 5px 9px;
-      font-size: 12px;
+    .presets button, .ik-sols button {
+      padding: 6px 9px;
+      font-size: 12.5px;
       border-radius: 8px;
     }
+    .ik-sols button { flex: 1; min-width: 96px; }
     .svg-wrap {
       background: #0d1d2e;
       border-radius: 14px;
       padding: 8px;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
     .svg-wrap svg {
       width: 100%;
       height: auto;
       display: block;
     }
+    .svg-wrap svg.interactive { cursor: crosshair; }
     .svg-caption {
       display: flex;
       justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
       font-size: 11.5px;
       color: #a9c3d4;
       padding: 4px 4px 0;
@@ -302,11 +285,9 @@
       border: 1px solid #d5e0e5;
       border-radius: 12px;
       padding: 10px 14px;
+      margin-top: 10px;
     }
-    summary {
-      cursor: pointer;
-      font-weight: 700;
-    }
+    summary { cursor: pointer; font-weight: 700; }
     details code {
       display: inline-block;
       background: #f1f5f7;
@@ -314,6 +295,62 @@
       border-radius: 6px;
       font-size: 13px;
     }
+    .tools-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+      margin-top: 18px;
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 8px;
+      margin: 10px 0;
+    }
+    .field label {
+      display: block;
+      font-size: 12px;
+      color: #456070;
+      margin-bottom: 3px;
+    }
+    .field input, .field select {
+      width: 100%;
+      padding: 7px 9px;
+      border: 1px solid #b5c7cb;
+      border-radius: 8px;
+      font: inherit;
+      font-size: 13.5px;
+      background: #fff;
+      color: #102a40;
+    }
+    .row-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-top: 8px;
+    }
+    .row-actions button { font-size: 13px; padding: 7px 11px; }
+    .btn-primary { background: #102a40; border-color: #102a40; color: #fff; }
+    .qr-box {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+      margin-top: 10px;
+    }
+    .qr-preview {
+      width: 148px;
+      height: 148px;
+      background: #fff;
+      border: 1px solid #d5e0e5;
+      border-radius: 12px;
+      padding: 8px;
+      flex-shrink: 0;
+    }
+    .qr-preview svg { width: 100%; height: 100%; display: block; }
+    .qr-controls { flex: 1; min-width: 200px; }
+    .muted { font-size: 12.5px; color: #456070; }
     #info {
       font-size: 13px;
       color: #456070;
@@ -322,18 +359,19 @@
     @media (min-width: 850px) {
       main {
         display: grid;
-        grid-template-columns: 55% 1fr;
-        gap: 32px;
+        grid-template-columns: 54% 1fr;
+        gap: 30px;
         align-items: start;
       }
       model-viewer { height: 475px; }
+      .tools-grid { grid-template-columns: 1fr 1fr; }
     }
   </style>
 </head>
 <body>
   <header>
     <b>CABE / 2R</b>
-    <small>Robótica · Práctica 01</small>
+    <small>Robótica · Laboratorio 2R</small>
   </header>
 
   <main>
@@ -371,7 +409,7 @@
       <div class="legend" aria-label="Leyenda de colores del modelo">
         <span><i class="dot" style="background:#0fc7a3"></i>Eslabón 1 (20 cm)</span>
         <span><i class="dot" style="background:#ff6111"></i>Eslabón 2 y punta</span>
-        <span><i class="dot" style="background:#ffcc1a"></i>Objetivo (20, 20)</span>
+        <span><i class="dot" style="background:#ffcc1a"></i>Objetivo</span>
         <span><i class="dot" style="background:#def2ff;border:1px solid #8ca2b0"></i>Ejes X / Y</span>
       </div>
 
@@ -379,13 +417,15 @@
     </div>
 
     <article>
-      <div class="tabs" role="tablist" aria-label="Modo de laboratorio">
-        <button type="button" role="tab" id="tab-reto" aria-selected="true" aria-controls="panel-reto">Reto guiado</button>
-        <button type="button" role="tab" id="tab-libre" aria-selected="false" aria-controls="panel-libre">Explorar ángulos</button>
+      <div class="tabs" role="tablist" aria-label="Prácticas del laboratorio">
+        <button type="button" role="tab" id="tab-reto" aria-selected="true" aria-controls="panel-reto">01 · Reto</button>
+        <button type="button" role="tab" id="tab-libre" aria-selected="false" aria-controls="panel-libre">02 · Ángulos</button>
+        <button type="button" role="tab" id="tab-ik" aria-selected="false" aria-controls="panel-ik">03 · Inversa</button>
       </div>
 
+      <!-- Práctica 01: Reto guiado -->
       <div id="panel-reto" class="panel" role="tabpanel" aria-labelledby="tab-reto">
-        <small>Reto · Cinemática directa</small>
+        <small>Práctica 01 · Cinemática directa</small>
         <h1>¿Dos caminos al mismo punto?</h1>
         <p>El objetivo amarillo está en (20, 20) cm. Encuentra las dos posturas que llevan la punta naranja sobre él y usa <b>A+B</b> para comparar ambos codos.</p>
 
@@ -396,15 +436,16 @@
           <button type="button"><b>A+B</b>Comparar</button>
         </nav>
 
-        <div id="progress" aria-live="polite" style="margin-top:12px"></div>
+        <div id="progress" aria-live="polite"></div>
       </div>
 
+      <!-- Práctica 02: Exploración de ángulos y espacio de trabajo -->
       <div id="panel-libre" class="panel" role="tabpanel" aria-labelledby="tab-libre" hidden>
-        <small>Modo libre · Ángulos continuos</small>
+        <small>Práctica 02 · Espacio de trabajo</small>
         <h1>Mueve el brazo 2R</h1>
-        <p>Ajusta los ángulos <b>a</b> y <b>b</b> para explorar el espacio de trabajo (alcance máximo 40 cm) y actualizar el modelo 3D en vivo.</p>
+        <p>Ajusta <b>a</b> y <b>b</b> para explorar el alcance máximo (R = 40 cm) y observar el modelo 3D en vivo.</p>
 
-        <div class="sliders">
+        <div class="card">
           <div class="slider-row">
             <div class="slider-head">
               <label for="slider-a">Ángulo a (base)</label>
@@ -415,24 +456,67 @@
           <div class="slider-row">
             <div class="slider-head">
               <label for="slider-b">Ángulo b (codo)</label>
-              <strong id="val-b">-45°</strong>
+              <strong id="val-b">−45°</strong>
             </div>
             <input id="slider-b" type="range" min="-180" max="180" step="5" value="-45">
           </div>
           <div class="presets" aria-label="Ángulos rápidos">
             <button type="button" data-ab="0,90">A (0° / 90°)</button>
             <button type="button" data-ab="90,-90">B (90° / −90°)</button>
-            <button type="button" data-ab="0,0">C (0° / 0°)</button>
-            <button type="button" data-ab="45,-90">45° / −90°</button>
-            <button type="button" data-ab="120,-60">120° / −60°</button>
+            <button type="button" data-ab="0,0">C · Singular (0° / 0°)</button>
+            <button type="button" data-ab="0,180">Plegado (0° / 180°)</button>
           </div>
         </div>
 
         <div class="svg-wrap">
-          <svg id="plan2d" viewBox="-8 -28 56 36" role="img" aria-label="Vista superior 2D del brazo 2R y espacio de trabajo"></svg>
+          <svg id="plan2d" viewBox="-8 -28 56 36" role="img" aria-label="Vista superior 2D del brazo 2R"></svg>
           <div class="svg-caption">
-            <span>Vista superior en tiempo real (cm)</span>
-            <span>Arco punteado: alcance máximo R = 40 cm</span>
+            <span>Vista superior 2D (cm)</span>
+            <span>Arco punteado: R = 40 cm</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Práctica 03: Cinemática inversa -->
+      <div id="panel-ik" class="panel" role="tabpanel" aria-labelledby="tab-ik" hidden>
+        <small>Práctica 03 · Cinemática inversa</small>
+        <h1>Elige un objetivo (x, y)</h1>
+        <p>Toca el tablero 2D o mueve <b>X</b> e <b>Y</b> para calcular las soluciones de codo abajo, codo arriba o detectar singularidades.</p>
+
+        <div class="svg-wrap">
+          <svg id="ik2d" class="interactive" viewBox="-8 -28 56 36" role="img" aria-label="Tablero interactivo para elegir objetivo (x, y)"></svg>
+          <div class="svg-caption">
+            <span>Haz clic o toca el tablero para mover el objetivo</span>
+            <span id="ik-radius">r = 28,3 cm</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="slider-row">
+            <div class="slider-head">
+              <label for="ik-x">Objetivo X</label>
+              <strong id="val-ik-x">20 cm</strong>
+            </div>
+            <input id="ik-x" type="range" min="-5" max="45" step="1" value="20">
+          </div>
+          <div class="slider-row">
+            <div class="slider-head">
+              <label for="ik-y">Objetivo Y</label>
+              <strong id="val-ik-y">20 cm</strong>
+            </div>
+            <input id="ik-y" type="range" min="-5" max="25" step="1" value="20">
+          </div>
+          <div class="ik-sols" aria-label="Soluciones de cinemática inversa">
+            <button type="button" id="ik-sol1" aria-pressed="true">Codo abajo</button>
+            <button type="button" id="ik-sol2" aria-pressed="false">Codo arriba</button>
+            <button type="button" id="ik-both" aria-pressed="false">Comparar ambas</button>
+          </div>
+          <div class="presets" aria-label="Objetivos de ejemplo">
+            <button type="button" data-xy="20,20">(20, 20) Clásico</button>
+            <button type="button" data-xy="30,10">(30, 10)</button>
+            <button type="button" data-xy="40,0">(40, 0) Singular</button>
+            <button type="button" data-xy="0,0">(0, 0) Plegado</button>
+            <button type="button" data-xy="38,22">(38, 22) Fuera</button>
           </div>
         </div>
       </div>
@@ -441,12 +525,73 @@
 
       <details>
         <summary>¿Cómo se calcula?</summary>
-        <p>Cada tramo mide 20 cm. El ángulo <b>a</b> se mide desde el eje X y <b>b</b> desde el primer tramo. Los giros positivos son antihorarios vistos desde arriba.</p>
+        <p>Cada tramo mide 20 cm. <b>Directa:</b> conocidos <b>a</b> y <b>b</b>:</p>
         <p><code>x = 20 cos(a) + 20 cos(a + b)</code><br><code>y = 20 sen(a) + 20 sen(a + b)</code></p>
-        <p>En la vista superior, X crece hacia la derecha e Y hacia arriba. La base del brazo es el origen. Usa <b>A+B</b> para ver simultáneamente la postura <b>A</b> (codo en (20, 0)) y la postura <b>B</b> translúcida (codo en (0, 20)).</p>
+        <p><b>Inversa:</b> conocido el objetivo <code>(x, y)</code> a distancia <code>r = √(x² + y²)</code>:</p>
+        <p><code>cos(b) = (r² − 800) / 800</code> → dos signos <code>±b</code> (codo abajo / codo arriba) cuando <code>0 &lt; r &lt; 40 cm</code>; singular en <code>r = 40</code> o <code>r = 0</code>; fuera de alcance si <code>r &gt; 40 cm</code>.</p>
       </details>
     </article>
   </main>
+
+  <div class="tools-grid">
+    <!-- Registro del piloto exportable a registro.csv -->
+    <details id="pilot-details">
+      <summary>Registro del piloto (exportar CSV)</summary>
+      <p class="muted" style="margin:8px 0 4px">Guarda sesiones en este dispositivo y descarga el archivo <code>registro.csv</code> con el formato del piloto UNC.</p>
+      <div class="form-grid">
+        <div class="field">
+          <label for="f-equipo">Equipo</label>
+          <input id="f-equipo" type="text" placeholder="Ej. Moto G / iPhone 13">
+        </div>
+        <div class="field">
+          <label for="f-navegador">Navegador</label>
+          <input id="f-navegador" type="text">
+        </div>
+        <div class="field">
+          <label for="f-codo">¿Explica diferencia de codo?</label>
+          <select id="f-codo">
+            <option value="si">Sí</option>
+            <option value="parcial">Parcial</option>
+            <option value="no">No</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="f-seg">Colocación RA (segundos)</label>
+          <input id="f-seg" type="number" min="0" step="0.1" placeholder="0.0">
+        </div>
+      </div>
+      <div class="field" style="margin-bottom:8px">
+        <label for="f-obs">Observación</label>
+        <input id="f-obs" type="text" placeholder="Iluminación, estabilidad del anclaje, dudas…">
+      </div>
+      <div class="row-actions">
+        <button type="button" id="btn-timer">Iniciar cronómetro</button>
+        <button type="button" id="btn-save" class="btn-primary">Guardar sesión</button>
+        <button type="button" id="btn-csv">Descargar registro.csv</button>
+        <button type="button" id="btn-clear">Limpiar</button>
+      </div>
+      <p class="muted" id="pilot-status" style="margin:8px 0 0"></p>
+    </details>
+
+    <!-- Generador de QR offline para aula -->
+    <details id="qr-details">
+      <summary>Compartir en el aula (código QR)</summary>
+      <div class="qr-box">
+        <div class="qr-preview" id="qr-preview" aria-label="Código QR de la práctica"></div>
+        <div class="qr-controls">
+          <div class="field">
+            <label for="qr-url">URL pública (Cloudflare Pages / GitHub Pages)</label>
+            <input id="qr-url" type="url" placeholder="https://cabe-2r.pages.dev/">
+          </div>
+          <div class="row-actions">
+            <button type="button" id="btn-copy-url">Copiar URL</button>
+            <button type="button" id="btn-dl-qr">Descargar QR (.svg)</button>
+          </div>
+          <p class="muted" id="qr-status" style="margin:6px 0 0">Generado localmente sin conexión.</p>
+        </div>
+      </div>
+    </details>
+  </div>
 
   <script>
     const files = ['A.glb', 'B.glb', 'C.glb', 'AB.glb'];
@@ -458,50 +603,127 @@
     const info = document.getElementById('info');
     const result = document.getElementById('result');
     const progress = document.getElementById('progress');
-    const tabReto = document.getElementById('tab-reto');
-    const tabLibre = document.getElementById('tab-libre');
-    const panelReto = document.getElementById('panel-reto');
-    const panelLibre = document.getElementById('panel-libre');
+
+    const tabs = {
+      reto: [document.getElementById('tab-reto'), document.getElementById('panel-reto')],
+      libre: [document.getElementById('tab-libre'), document.getElementById('panel-libre')],
+      ik: [document.getElementById('tab-ik'), document.getElementById('panel-ik')],
+    };
+
     const sliderA = document.getElementById('slider-a');
     const sliderB = document.getElementById('slider-b');
     const valA = document.getElementById('val-a');
     const valB = document.getElementById('val-b');
     const plan2d = document.getElementById('plan2d');
 
+    const ik2d = document.getElementById('ik2d');
+    const ikX = document.getElementById('ik-x');
+    const ikY = document.getElementById('ik-y');
+    const valIkX = document.getElementById('val-ik-x');
+    const valIkY = document.getElementById('val-ik-y');
+    const ikRadius = document.getElementById('ik-radius');
+    const ikSol1Btn = document.getElementById('ik-sol1');
+    const ikSol2Btn = document.getElementById('ik-sol2');
+    const ikBothBtn = document.getElementById('ik-both');
+
     const found = new Set();
     let mode = 'reto';
     let currentPreset = 2;
+    let ikChoice = 'sol1'; // 'sol1' | 'sol2' | 'both'
     let lastBlobUrl = null;
     let glbTimer = null;
+    let loaded3D = false;
+    let openedAR = false;
+
+    function normDeg(d) {
+      let x = ((d + 180) % 360 + 360) % 360 - 180;
+      if (Math.abs(x + 180) < 1e-6) x = 180;
+      return Math.abs(x) < 1e-6 ? 0 : x;
+    }
 
     function fk(aDeg, bDeg) {
       const a = aDeg * Math.PI / 180;
       const ab = (aDeg + bDeg) * Math.PI / 180;
       const ex = 20 * Math.cos(a);
       const ey = 20 * Math.sin(a);
-      const x = ex + 20 * Math.cos(ab);
-      const y = ey + 20 * Math.sin(ab);
-      return { ex, ey, x, y };
+      return { ex, ey, x: ex + 20 * Math.cos(ab), y: ey + 20 * Math.sin(ab) };
+    }
+
+    function solveIK(tx, ty) {
+      const r = Math.hypot(tx, ty);
+      if (r > 40.001) {
+        const a = normDeg(Math.atan2(ty, tx) * 180 / Math.PI);
+        return {
+          status: 'out',
+          r,
+          sol1: { a, b: 0 },
+          sol2: null,
+          reached: { x: 40 * tx / r, y: 40 * ty / r },
+        };
+      }
+      if (r < 0.05) {
+        return {
+          status: 'singular-zero',
+          r,
+          sol1: { a: 0, b: 180 },
+          sol2: null,
+          reached: { x: 0, y: 0 },
+        };
+      }
+      const cosB = Math.max(-1, Math.min(1, (r * r - 800) / 800));
+      const bRad = Math.acos(cosB);
+      const phi = Math.atan2(ty, tx);
+      const a1 = normDeg((phi - Math.atan2(20 * Math.sin(bRad), 20 + 20 * Math.cos(bRad))) * 180 / Math.PI);
+      const b1 = normDeg(bRad * 180 / Math.PI);
+      if (Math.abs(r - 40) <= 0.05 || Math.abs(b1) < 0.5) {
+        return {
+          status: 'singular-max',
+          r,
+          sol1: { a: normDeg(phi * 180 / Math.PI), b: 0 },
+          sol2: null,
+          reached: { x: tx, y: ty },
+        };
+      }
+      const a2 = normDeg((phi - Math.atan2(20 * Math.sin(-bRad), 20 + 20 * Math.cos(-bRad))) * 180 / Math.PI);
+      const b2 = normDeg(-bRad * 180 / Math.PI);
+      return {
+        status: 'two',
+        r,
+        sol1: { a: a1, b: b1 },
+        sol2: { a: a2, b: b2 },
+        reached: { x: tx, y: ty },
+      };
     }
 
     function fmt(n) {
       const r = Math.abs(n) < 0.05 ? 0 : n;
-      return (Math.abs(r - Math.round(r)) < 0.05 ? String(Math.round(r)) : r.toFixed(1).replace('.', ','));
+      return Math.abs(r - Math.round(r)) < 0.05
+        ? String(Math.round(r))
+        : r.toFixed(1).replace('.', ',');
     }
 
-    function renderResult(x, y, extraStatus) {
+    function fmtDeg(d) {
+      const s = fmt(d);
+      return (d < -0.05 ? '−' + s.replace('-', '') : s) + '°';
+    }
+
+    function setResultBox(kind, title, mainText, statusText) {
+      result.className = kind;
+      arReadout.textContent = mainText;
+      result.innerHTML =
+        '<small>' + title + '</small><br>' +
+        '<b>' + mainText + '</b><br>' +
+        '<span class="status">' + statusText + '</span>';
+    }
+
+    function renderDirectResult(x, y, extraStatus) {
       const dist = Math.hypot(x - 20, y - 20);
       const reached = dist <= 1.0;
-      result.className = reached ? 'hit' : 'miss';
       const coords = '(' + fmt(x) + ', ' + fmt(y) + ') cm';
-      arReadout.textContent = coords;
       const statusText = extraStatus || (reached
         ? 'Objetivo alcanzado'
         : 'Distancia al objetivo · ' + dist.toFixed(1).replace('.', ',') + ' cm');
-      result.innerHTML =
-        '<small>Posición de la punta</small><br>' +
-        '<b>' + coords + '</b><br>' +
-        '<span class="status">' + statusText + '</span>';
+      setResultBox(reached ? 'hit' : 'miss', 'Posición de la punta', coords, statusText);
       return reached;
     }
 
@@ -509,10 +731,10 @@
       const count = found.size;
       if (count === 0) {
         progress.className = '';
-        progress.textContent = 'Reto: 0 / 2 posturas encontradas. Prueba las opciones A, B y C.';
+        progress.textContent = 'Reto: 0 / 2 posturas encontradas. Prueba A, B y C.';
       } else if (count === 1) {
         progress.className = '';
-        progress.textContent = 'Reto: 1 / 2 posturas encontradas. ¡Bien! Busca la segunda postura que llega al objetivo.';
+        progress.textContent = 'Reto: 1 / 2 posturas encontradas. ¡Bien! Busca la segunda postura.';
       } else {
         progress.className = 'done';
         progress.textContent = 'Reto: 2 / 2 ¡Completado! Pulsa A+B para comparar ambos codos a la vez.';
@@ -530,7 +752,7 @@
       const [aDeg, bDeg] = presets[i];
       const { x, y } = fk(aDeg, bDeg);
       const extra = i === 3 ? 'Comparación activa · Codo A en (20, 0) vs. Codo B en (0, 20) cm' : '';
-      const reached = renderResult(x, y, extra);
+      const reached = renderDirectResult(x, y, extra);
       if (reached && (i === 0 || i === 1)) {
         found.add(i);
         btns[i].setAttribute('data-found', 'true');
@@ -539,8 +761,8 @@
       v.setAttribute('src', files[i]);
     }
 
-    function renderPlan2D(aDeg, bDeg) {
-      const { ex, ey, x, y } = fk(aDeg, bDeg);
+    function drawWorkspaceSVG(svgEl, armsList, targetXY) {
+      const [tx, ty] = targetXY;
       let grid = '';
       for (let gx = 0; gx <= 40; gx += 5) {
         const cls = gx === 0 ? '#def2ff' : '#264159';
@@ -550,33 +772,45 @@
         const cls = gy === 0 ? '#def2ff' : '#264159';
         grid += `<line x1="-4" y1="${-gy}" x2="44" y2="${-gy}" stroke="${cls}" stroke-width="${gy === 0 ? 0.25 : 0.14}"/>`;
       }
-      plan2d.innerHTML =
+      let armsSvg = '';
+      for (const arm of armsList) {
+        const { ex, ey, x, y } = fk(arm.a, arm.b);
+        const op = arm.ghost ? '0.42' : '1';
+        armsSvg +=
+          `<g opacity="${op}">` +
+          `<line x1="0" y1="0" x2="${ex.toFixed(2)}" y2="${(-ey).toFixed(2)}" stroke="#0fc7a3" stroke-width="2.0" stroke-linecap="round"/>` +
+          `<line x1="${ex.toFixed(2)}" y1="${(-ey).toFixed(2)}" x2="${x.toFixed(2)}" y2="${(-y).toFixed(2)}" stroke="#ff6111" stroke-width="2.0" stroke-linecap="round"/>` +
+          `<circle cx="${ex.toFixed(2)}" cy="${(-ey).toFixed(2)}" r="1.45" fill="#1b344d" stroke="#0fc7a3" stroke-width="0.4"/>` +
+          `<circle cx="${x.toFixed(2)}" cy="${(-y).toFixed(2)}" r="1.15" fill="#ff6111" stroke="#fff" stroke-width="0.35"/>` +
+          `</g>`;
+      }
+      svgEl.innerHTML =
         `<rect x="-6" y="-26" width="52" height="32" rx="1.2" fill="#091526" stroke="#223a52" stroke-width="0.3"/>` +
         grid +
         `<circle cx="0" cy="0" r="40" fill="none" stroke="#4f7490" stroke-width="0.25" stroke-dasharray="1.2 1.2"/>` +
-        `<circle cx="20" cy="-20" r="2.6" fill="#ffcc1a" opacity="0.9"/>` +
-        `<circle cx="20" cy="-20" r="1.4" fill="#091526"/>` +
-        `<circle cx="20" cy="-20" r="0.6" fill="#ffcc1a"/>` +
-        `<line x1="0" y1="0" x2="${ex.toFixed(2)}" y2="${(-ey).toFixed(2)}" stroke="#0fc7a3" stroke-width="2.1" stroke-linecap="round"/>` +
-        `<line x1="${ex.toFixed(2)}" y1="${(-ey).toFixed(2)}" x2="${x.toFixed(2)}" y2="${(-y).toFixed(2)}" stroke="#ff6111" stroke-width="2.1" stroke-linecap="round"/>` +
-        `<circle cx="0" cy="0" r="1.8" fill="#1b344d" stroke="#def2ff" stroke-width="0.4"/>` +
-        `<circle cx="${ex.toFixed(2)}" cy="${(-ey).toFixed(2)}" r="1.5" fill="#1b344d" stroke="#0fc7a3" stroke-width="0.4"/>` +
-        `<circle cx="${x.toFixed(2)}" cy="${(-y).toFixed(2)}" r="1.2" fill="#ff6111" stroke="#fff" stroke-width="0.35"/>`;
+        `<circle cx="${tx.toFixed(2)}" cy="${(-ty).toFixed(2)}" r="2.6" fill="#ffcc1a" opacity="0.92"/>` +
+        `<circle cx="${tx.toFixed(2)}" cy="${(-ty).toFixed(2)}" r="1.4" fill="#091526"/>` +
+        `<circle cx="${tx.toFixed(2)}" cy="${(-ty).toFixed(2)}" r="0.6" fill="#ffcc1a"/>` +
+        armsSvg +
+        `<circle cx="0" cy="0" r="1.8" fill="#1b344d" stroke="#def2ff" stroke-width="0.4"/>`;
     }
 
-    // Generador glTF 2.0 binario (.glb) en JS puro para ángulos continuos (0 dependencias)
-    function buildDynamicGlb(aDeg, bDeg) {
-      const colors = [
-        [0.025, 0.055, 0.112],
-        [0.070, 0.145, 0.235],
-        [0.060, 0.780, 0.640],
-        [1.000, 0.380, 0.065],
-        [0.870, 0.950, 1.000],
-        [1.000, 0.800, 0.100],
-        [0.190, 0.280, 0.360],
+    // Generador glTF 2.0 binario (.glb) en JS puro: soporta múltiples brazos (sólido/fantasma) y objetivo móvil
+    function buildDynamicGlb(arms, targetXY = [20, 20]) {
+      const matsDef = [
+        [0.025, 0.055, 0.112, 1.0, null],
+        [0.070, 0.145, 0.235, 1.0, null],
+        [0.060, 0.780, 0.640, 1.0, null],
+        [1.000, 0.380, 0.065, 1.0, null],
+        [0.870, 0.950, 1.000, 1.0, null],
+        [1.000, 0.800, 0.100, 1.0, null],
+        [0.190, 0.280, 0.360, 1.0, null],
+        [0.060, 0.780, 0.640, 0.38, 'BLEND'],
+        [1.000, 0.380, 0.065, 0.38, 'BLEND'],
+        [0.450, 0.600, 0.750, 0.35, 'BLEND'],
       ];
-      const posGroups = colors.map(() => []);
-      const nrmGroups = colors.map(() => []);
+      const posGroups = matsDef.map(() => []);
+      const nrmGroups = matsDef.map(() => []);
 
       function addTri(m, p, q, r) {
         const ux = q[0] - p[0], uy = q[1] - p[1], uz = q[2] - p[2];
@@ -603,12 +837,8 @@
               t[axis] = sign;
               t[(axis + 1) % 3] = u * sign;
               t[(axis + 2) % 3] = v2;
-              const lx = t[0] * w / 2;
-              const lz = t[1] * h / 2;
-              const ly = -t[2] * d / 2;
-              const rx = lx * ca - ly * sa;
-              const ry = lx * sa + ly * ca;
-              c.push([x + rx, z + lz, -(y + ry)]);
+              const lx = t[0] * w / 2, lz = t[1] * h / 2, ly = -t[2] * d / 2;
+              c.push([x + lx * ca - ly * sa, z + lz, -(y + lx * sa + ly * ca)]);
             }
             addTri(m, c[0], c[1], c[2]);
             addTri(m, c[0], c[2], c[3]);
@@ -617,8 +847,7 @@
       }
 
       function disc(m, x, y, z, r, h) {
-        const segs = 24;
-        const step = (2 * Math.PI) / segs;
+        const segs = 24, step = (2 * Math.PI) / segs;
         const pt = (idx, dz) => [x + r * Math.cos(idx * step), z + dz, -y - r * Math.sin(idx * step)];
         const top = [x, z + h, -y], bot = [x, z, -y];
         for (let i = 0; i < segs; i++) {
@@ -630,40 +859,62 @@
         }
       }
 
+      const [tx, ty] = targetXY;
       box(0, 20, 10, 0.6, 52, 32, 1.2);
       for (let k = 0; k <= 40; k += 5) box(k ? 6 : 4, k, 10, 1.215, 0.09, 28, 0.02);
       for (let k = 0; k <= 20; k += 5) box(k ? 6 : 4, 20, k, 1.225, 48, 0.09, 0.02);
-      disc(5, 20, 20, 1.25, 3, 0.15);
-      disc(0, 20, 20, 1.4, 2, 0.05);
-      disc(5, 20, 20, 1.45, 0.7, 0.05);
+      disc(5, tx, ty, 1.25, 3, 0.15);
+      disc(0, tx, ty, 1.4, 2, 0.05);
+      disc(5, tx, ty, 1.45, 0.7, 0.05);
       disc(6, 0, 0, 1.25, 4, 2);
       disc(1, 0, 0, 3.25, 3.3, 2);
 
-      let x = 0, y = 0;
-      const thetas = [aDeg, aDeg + bDeg];
-      for (let i = 0; i < 2; i++) {
-        const th = thetas[i], rad = th * Math.PI / 180;
-        const dx = 20 * Math.cos(rad), dy = 20 * Math.sin(rad);
-        const h = 6 + 4 * i;
-        box(i + 2, x + dx / 2, y + dy / 2, h, 20, 3, 2.5, th);
-        disc(1, x, y, h - 1.3, 2.4, 3.5);
-        disc(4, x, y, h + 2.2, 1.5, 0.4);
-        disc(i + 2, x, y, h + 2.6, 0.75, 0.15);
-        x += dx; y += dy;
+      for (const arm of arms) {
+        let x = 0, y = 0;
+        const ghost = !!arm.ghost;
+        const jMat = ghost ? 9 : 1, cMat = ghost ? 9 : 4;
+        const thetas = [arm.a, arm.a + arm.b];
+        for (let i = 0; i < 2; i++) {
+          const lMat = ghost ? (7 + i) : (2 + i);
+          const th = thetas[i], rad = th * Math.PI / 180;
+          const dx = 20 * Math.cos(rad), dy = 20 * Math.sin(rad);
+          const h = 6 + 4 * i;
+          box(lMat, x + dx / 2, y + dy / 2, h, 20, 3, 2.5, th);
+          if (!ghost || i === 1) {
+            disc(jMat, x, y, h - 1.3, 2.4, 3.5);
+            disc(cMat, x, y, h + 2.2, 1.5, 0.4);
+            disc(lMat, x, y, h + 2.6, 0.75, 0.15);
+          }
+          x += dx; y += dy;
+        }
+        if (!ghost) {
+          disc(1, x, y, 8.5, 1.7, 3);
+          disc(4, x, y, 11.5, 1, 0.4);
+          disc(3, x, y, 2, 0.45, 6.5);
+        }
       }
-      disc(1, x, y, 8.5, 1.7, 3);
-      disc(4, x, y, 11.5, 1, 0.4);
-      disc(3, x, y, 2, 0.45, 6.5);
 
       let totalFloats = 0;
-      for (let m = 0; m < colors.length; m++) totalFloats += posGroups[m].length + nrmGroups[m].length;
+      for (let m = 0; m < matsDef.length; m++) totalFloats += posGroups[m].length + nrmGroups[m].length;
       const binBuf = new ArrayBuffer(totalFloats * 4);
       const f32 = new Float32Array(binBuf);
-      const bufferViews = [], accessors = [], primitives = [];
+      const bufferViews = [], accessors = [], primitives = [], materials = [];
       let floatOffset = 0;
 
-      for (let m = 0; m < colors.length; m++) {
+      for (let m = 0; m < matsDef.length; m++) {
         const posArr = posGroups[m], nrmArr = nrmGroups[m];
+        if (!posArr.length) continue;
+        const outMatIdx = materials.length;
+        const [r, g, b, alpha, alphaMode] = matsDef[m];
+        const matObj = {
+          pbrMetallicRoughness: { baseColorFactor: [r, g, b, alpha], metallicFactor: 0.13, roughnessFactor: 0.55 },
+        };
+        if (alphaMode) {
+          matObj.alphaMode = alphaMode;
+          matObj.doubleSided = true;
+        }
+        materials.push(matObj);
+
         const posAccIdx = accessors.length;
         for (const arr of [posArr, nrmArr]) {
           const byteOffset = floatOffset * 4;
@@ -687,7 +938,7 @@
             max,
           });
         }
-        primitives.push({ attributes: { POSITION: posAccIdx, NORMAL: posAccIdx + 1 }, material: m });
+        primitives.push({ attributes: { POSITION: posAccIdx, NORMAL: posAccIdx + 1 }, material: outMatIdx });
       }
 
       const gltf = {
@@ -696,78 +947,142 @@
         scenes: [{ nodes: [0] }],
         nodes: [{ mesh: 0 }],
         meshes: [{ primitives }],
-        materials: colors.map(c => ({
-          pbrMetallicRoughness: { baseColorFactor: [...c, 1], metallicFactor: 0.13, roughnessFactor: 0.55 },
-        })),
+        materials,
         buffers: [{ byteLength: binBuf.byteLength }],
         bufferViews,
         accessors,
       };
 
-      const enc = new TextEncoder();
-      const rawJson = enc.encode(JSON.stringify(gltf));
+      const rawJson = new TextEncoder().encode(JSON.stringify(gltf));
       const jsonPad = (4 - (rawJson.length % 4)) % 4;
       const jsonLen = rawJson.length + jsonPad;
       const binLen = binBuf.byteLength;
       const totalLen = 12 + 8 + jsonLen + 8 + binLen;
-
       const out = new ArrayBuffer(totalLen);
       const dv = new DataView(out);
       const u8 = new Uint8Array(out);
-      dv.setUint32(0, 0x46546C67, true); // 'glTF'
+      dv.setUint32(0, 0x46546C67, true);
       dv.setUint32(4, 2, true);
       dv.setUint32(8, totalLen, true);
       dv.setUint32(12, jsonLen, true);
-      dv.setUint32(16, 0x4E4F534A, true); // 'JSON'
+      dv.setUint32(16, 0x4E4F534A, true);
       u8.set(rawJson, 20);
       for (let i = 0; i < jsonPad; i++) u8[20 + rawJson.length + i] = 0x20;
       const binHeader = 20 + jsonLen;
       dv.setUint32(binHeader, binLen, true);
-      dv.setUint32(binHeader + 4, 0x004E4942, true); // 'BIN\0'
+      dv.setUint32(binHeader + 4, 0x004E4942, true);
       u8.set(new Uint8Array(binBuf), binHeader + 8);
       return new Blob([out], { type: 'model/gltf-binary' });
     }
 
-    function applyFreeAngles(immediate) {
-      const aDeg = Number(sliderA.value);
-      const bDeg = Number(sliderB.value);
-      valA.textContent = aDeg + '°';
-      valB.textContent = (bDeg < 0 ? '−' + Math.abs(bDeg) : bDeg) + '°';
-      const { x, y } = fk(aDeg, bDeg);
-      renderResult(x, y);
-      renderPlan2D(aDeg, bDeg);
-
+    function pushDynamic3D(arms, targetXY, immediate) {
       const update3D = () => {
-        const url = URL.createObjectURL(buildDynamicGlb(aDeg, bDeg));
+        const url = URL.createObjectURL(buildDynamicGlb(arms, targetXY));
         if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
         lastBlobUrl = url;
         v.setAttribute('src', url);
       };
-
       clearTimeout(glbTimer);
       if (immediate) update3D();
       else glbTimer = setTimeout(update3D, 90);
     }
 
-    function setMode(nextMode) {
-      mode = nextMode;
-      const isReto = mode === 'reto';
-      tabReto.setAttribute('aria-selected', String(isReto));
-      tabLibre.setAttribute('aria-selected', String(!isReto));
-      panelReto.hidden = !isReto;
-      panelLibre.hidden = isReto;
-      if (isReto) {
-        choose(currentPreset);
-      } else {
-        applyFreeAngles(true);
-      }
+    function applyFreeAngles(immediate) {
+      const aDeg = Number(sliderA.value);
+      const bDeg = Number(sliderB.value);
+      valA.textContent = fmtDeg(aDeg);
+      valB.textContent = fmtDeg(bDeg);
+      const { x, y } = fk(aDeg, bDeg);
+      const singular = Math.abs(bDeg) === 0 || Math.abs(bDeg) === 180;
+      const extra = singular ? 'Configuración singular (brazo alineado · pierde 1 GDL instantáneo)' : '';
+      renderDirectResult(x, y, extra);
+      drawWorkspaceSVG(plan2d, [{ a: aDeg, b: bDeg, ghost: false }], [20, 20]);
+      pushDynamic3D([{ a: aDeg, b: bDeg, ghost: false }], [20, 20], immediate);
     }
 
+    function applyIK(immediate) {
+      const tx = Number(ikX.value);
+      const ty = Number(ikY.value);
+      valIkX.textContent = tx + ' cm';
+      valIkY.textContent = ty + ' cm';
+      const sol = solveIK(tx, ty);
+      ikRadius.textContent = 'r = ' + sol.r.toFixed(1).replace('.', ',') + ' cm';
+
+      const hasTwo = sol.status === 'two';
+      ikSol2Btn.disabled = !hasTwo;
+      ikBothBtn.disabled = !hasTwo;
+      if (!hasTwo && ikChoice !== 'sol1') ikChoice = 'sol1';
+      ikSol1Btn.setAttribute('aria-pressed', String(ikChoice === 'sol1'));
+      ikSol2Btn.setAttribute('aria-pressed', String(ikChoice === 'sol2'));
+      ikBothBtn.setAttribute('aria-pressed', String(ikChoice === 'both'));
+
+      let arms = [{ a: sol.sol1.a, b: sol.sol1.b, ghost: false }];
+      if (hasTwo && ikChoice === 'sol2') {
+        arms = [{ a: sol.sol2.a, b: sol.sol2.b, ghost: false }];
+      } else if (hasTwo && ikChoice === 'both') {
+        arms = [
+          { a: sol.sol1.a, b: sol.sol1.b, ghost: false },
+          { a: sol.sol2.a, b: sol.sol2.b, ghost: true },
+        ];
+      }
+
+      if (sol.status === 'two') {
+        const active = ikChoice === 'sol2' ? sol.sol2 : sol.sol1;
+        const label = ikChoice === 'both'
+          ? `2 soluciones · A(${fmtDeg(sol.sol1.a)}, ${fmtDeg(sol.sol1.b)}) y B(${fmtDeg(sol.sol2.a)}, ${fmtDeg(sol.sol2.b)})`
+          : (ikChoice === 'sol1' ? 'Codo abajo · ' : 'Codo arriba · ') + '2 soluciones posibles';
+        setResultBox('hit', 'Cinemática inversa · (' + tx + ', ' + ty + ') cm',
+          'a = ' + fmtDeg(active.a) + ' · b = ' + fmtDeg(active.b), label);
+      } else if (sol.status === 'singular-max') {
+        setResultBox('warn', 'Singularidad de frontera · (' + tx + ', ' + ty + ') cm',
+          'a = ' + fmtDeg(sol.sol1.a) + ' · b = 0°',
+          '1 única solución · Brazo totalmente extendido (r = 40 cm)');
+      } else if (sol.status === 'singular-zero') {
+        setResultBox('warn', 'Singularidad en el origen · (0, 0) cm',
+          'a = cualquiera · b = 180°',
+          'Infinitas soluciones · Brazo plegado sobre la base');
+      } else {
+        setResultBox('miss', 'Fuera de alcance · (' + tx + ', ' + ty + ') cm',
+          'r = ' + sol.r.toFixed(1).replace('.', ',') + ' cm > 40 cm',
+          'Objetivo inalcanzable · Mostrando punto más cercano en el límite');
+      }
+
+      drawWorkspaceSVG(ik2d, arms, [tx, ty]);
+      pushDynamic3D(arms, [tx, ty], immediate);
+    }
+
+    function setMode(nextMode) {
+      mode = nextMode;
+      for (const [key, [tabBtn, panelEl]] of Object.entries(tabs)) {
+        const active = key === mode;
+        tabBtn.setAttribute('aria-selected', String(active));
+        panelEl.hidden = !active;
+      }
+      if (mode === 'reto') choose(currentPreset);
+      else if (mode === 'libre') applyFreeAngles(true);
+      else applyIK(true);
+    }
+
+    // Interacción táctil / clic en el tablero 2D de Cinemática Inversa
+    function pickIKFromPointer(ev) {
+      const rect = ik2d.getBoundingClientRect();
+      const nx = (ev.clientX - rect.left) / rect.width;
+      const ny = (ev.clientY - rect.top) / rect.height;
+      const x = Math.max(-5, Math.min(45, Math.round(-8 + nx * 56)));
+      const y = Math.max(-5, Math.min(25, Math.round(-(-28 + ny * 36))));
+      ikX.value = x;
+      ikY.value = y;
+      applyIK(true);
+    }
+    ik2d.addEventListener('pointerdown', pickIKFromPointer);
+
+    // Eventos del visor 3D / RA
     v.addEventListener('load', () => {
+      loaded3D = true;
       if (location.protocol === 'file:') {
         info.textContent = 'Modo local 3D · Arrastra para girar. Usa la versión HTTPS en el móvil para realidad aumentada.';
       } else if (v.canActivateAR) {
-        info.textContent = 'Arrastra para girar o pulsa «Ver sobre mi mesa». En Android (WebXR) puedes cambiar A, B, C y A+B sin salir de la cámara.';
+        info.textContent = 'Arrastra para girar o pulsa «Ver sobre mi mesa». En Android (WebXR) cambia A, B, C y A+B sin salir de la cámara.';
       } else {
         info.textContent = 'Arrastra para girar en 3D. Para realidad aumentada abre este enlace HTTPS en un móvil compatible.';
       }
@@ -775,6 +1090,7 @@
 
     v.addEventListener('ar-status', (ev) => {
       if (ev.detail.status === 'session-started') {
+        openedAR = true;
         info.textContent = 'RA activa · Usa la barra inferior para alternar entre A, B, C y A+B sobre la mesa.';
       }
     });
@@ -783,9 +1099,7 @@
       info.textContent = 'No se pudo cargar el modelo. Abre Respaldo_3D.html en Chrome con aceleración gráfica.';
     });
 
-    if (location.protocol === 'file:') {
-      v.removeAttribute('ar');
-    }
+    if (location.protocol === 'file:') v.removeAttribute('ar');
 
     btns.forEach((b, i) => { b.onclick = () => choose(i); });
     arBtns.forEach((b) => {
@@ -796,14 +1110,15 @@
       };
     });
 
-    tabReto.onclick = () => setMode('reto');
-    tabLibre.onclick = () => setMode('libre');
+    tabs.reto[0].onclick = () => setMode('reto');
+    tabs.libre[0].onclick = () => setMode('libre');
+    tabs.ik[0].onclick = () => setMode('ik');
+
     sliderA.oninput = () => applyFreeAngles(false);
     sliderB.oninput = () => applyFreeAngles(false);
     sliderA.onchange = () => applyFreeAngles(true);
     sliderB.onchange = () => applyFreeAngles(true);
-
-    document.querySelectorAll('.presets button').forEach((b) => {
+    document.querySelectorAll('#panel-libre .presets button').forEach((b) => {
       b.onclick = () => {
         const [a, c] = b.dataset.ab.split(',').map(Number);
         sliderA.value = a;
@@ -812,8 +1127,325 @@
       };
     });
 
+    ikX.oninput = () => applyIK(false);
+    ikY.oninput = () => applyIK(false);
+    ikX.onchange = () => applyIK(true);
+    ikY.onchange = () => applyIK(true);
+    ikSol1Btn.onclick = () => { ikChoice = 'sol1'; applyIK(true); };
+    ikSol2Btn.onclick = () => { ikChoice = 'sol2'; applyIK(true); };
+    ikBothBtn.onclick = () => { ikChoice = 'both'; applyIK(true); };
+    document.querySelectorAll('#panel-ik .presets button').forEach((b) => {
+      b.onclick = () => {
+        const [x, y] = b.dataset.xy.split(',').map(Number);
+        ikX.value = x;
+        ikY.value = y;
+        applyIK(true);
+      };
+    });
+
     document.getElementById('topview').onclick = () => { v.cameraOrbit = '0deg 0deg 98%'; };
     document.getElementById('reset').onclick = () => { v.cameraOrbit = '15deg 43deg 99%'; };
+
+    // --- Registro del piloto (CSV) ---
+    const STORE_KEY = 'cabe_2r_registro_v1';
+    const fEquipo = document.getElementById('f-equipo');
+    const fNav = document.getElementById('f-navegador');
+    const fCodo = document.getElementById('f-codo');
+    const fSeg = document.getElementById('f-seg');
+    const fObs = document.getElementById('f-obs');
+    const pilotStatus = document.getElementById('pilot-status');
+    const btnTimer = document.getElementById('btn-timer');
+    let timerStart = null;
+
+    function detectBrowser() {
+      const ua = navigator.userAgent || '';
+      if (ua.includes('Edg/')) return 'Edge';
+      if (ua.includes('Brave')) return 'Brave';
+      if (ua.includes('Chrome/')) return 'Chrome';
+      if (ua.includes('Safari/') && !ua.includes('Chrome')) return 'Safari';
+      if (ua.includes('Firefox/')) return 'Firefox';
+      return 'Otro';
+    }
+    fNav.value = detectBrowser();
+    fEquipo.value = /Android/i.test(navigator.userAgent) ? 'Android' : (/iPhone|iPad/i.test(navigator.userAgent) ? 'iOS' : 'Laptop');
+
+    function loadRows() {
+      try { return JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); }
+      catch { return []; }
+    }
+    function saveRows(rows) {
+      try { localStorage.setItem(STORE_KEY, JSON.stringify(rows)); } catch {}
+    }
+    function refreshPilotStatus(msg) {
+      const count = loadRows().length;
+      pilotStatus.textContent = (msg ? msg + ' · ' : '') + 'Sesiones guardadas: ' + count;
+    }
+    function csvEscape(val) {
+      const s = String(val ?? '');
+      return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }
+    function buildCsv(rows) {
+      const header = 'sesion,equipo,navegador,modo,abre_3d,abre_ra,colocacion_segundos,identifica_posturas,explica_codo,observacion';
+      const lines = rows.map(r => [
+        r.sesion, r.equipo, r.navegador, r.modo, r.abre_3d, r.abre_ra,
+        r.colocacion_segundos, r.identifica_posturas, r.explica_codo, r.observacion,
+      ].map(csvEscape).join(','));
+      return [header, ...lines].join('\n') + '\n';
+    }
+
+    btnTimer.onclick = () => {
+      if (timerStart === null) {
+        timerStart = performance.now();
+        btnTimer.textContent = 'Detener cronómetro';
+        btnTimer.setAttribute('aria-pressed', 'true');
+      } else {
+        const secs = ((performance.now() - timerStart) / 1000).toFixed(1);
+        timerStart = null;
+        fSeg.value = secs;
+        btnTimer.textContent = 'Iniciar cronómetro';
+        btnTimer.setAttribute('aria-pressed', 'false');
+      }
+    };
+
+    document.getElementById('btn-save').onclick = () => {
+      const rows = loadRows();
+      const idPost = found.size === 2 ? 'si' : (found.size === 1 ? 'parcial' : 'no');
+      rows.push({
+        sesion: rows.length + 1,
+        equipo: fEquipo.value.trim() || 'Sin especificar',
+        navegador: fNav.value.trim() || detectBrowser(),
+        modo: location.protocol === 'file:' ? 'local_3d' : (openedAR ? 'ra_web' : 'https_3d'),
+        abre_3d: loaded3D ? 'si' : 'no',
+        abre_ra: openedAR ? 'si' : 'no',
+        colocacion_segundos: fSeg.value || '',
+        identifica_posturas: idPost,
+        explica_codo: fCodo.value,
+        observacion: fObs.value.trim(),
+      });
+      saveRows(rows);
+      fObs.value = '';
+      refreshPilotStatus('Sesión #' + rows.length + ' guardada');
+    };
+
+    document.getElementById('btn-csv').onclick = () => {
+      const rows = loadRows();
+      const blob = new Blob([buildCsv(rows)], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'registro.csv';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      refreshPilotStatus('CSV descargado');
+    };
+
+    document.getElementById('btn-clear').onclick = () => {
+      saveRows([]);
+      refreshPilotStatus('Registro limpiado');
+    };
+    refreshPilotStatus();
+
+    // --- Generador de código QR ISO/IEC 18004 (Byte mode, ECC-L, Versiones 1-6) en JS puro ---
+    function generateQrMatrix(text) {
+      const data = Array.from(new TextEncoder().encode(text));
+      // Capacidades de datos (bytes) y ECC por bloque para Versiones 1..6 nivel L (1 bloque)
+      const specs = [
+        null,
+        { cap: 17, total: 26, ec: 7, align: [] },
+        { cap: 32, total: 44, ec: 10, align: [6, 18] },
+        { cap: 53, total: 70, ec: 15, align: [6, 22] },
+        { cap: 78, total: 100, ec: 20, align: [6, 26] },
+        { cap: 106, total: 134, ec: 26, align: [6, 30] },
+        { cap: 134, total: 172, ec: 18, blocks: 2, align: [6, 34] },
+      ];
+      let ver = 1;
+      while (ver <= 6 && data.length > specs[ver].cap) ver++;
+      if (ver > 6) throw new Error('URL demasiado larga para QR (máx. 134 bytes)');
+      const sp = specs[ver];
+      const size = 17 + 4 * ver;
+      const dataCodewords = sp.total - sp.ec * (sp.blocks || 1);
+
+      // Bits: modo byte (0100) + longitud (8 bits) + datos + terminador + padding
+      const bits = [];
+      const pushBits = (val, n) => { for (let i = n - 1; i >= 0; i--) bits.push((val >> i) & 1); };
+      pushBits(0b0100, 4);
+      pushBits(data.length, 8);
+      for (const b of data) pushBits(b, 8);
+      pushBits(0, Math.min(4, dataCodewords * 8 - bits.length));
+      while (bits.length % 8) bits.push(0);
+      const cw = [];
+      for (let i = 0; i < bits.length; i += 8) {
+        let v8 = 0;
+        for (let j = 0; j < 8; j++) v8 = (v8 << 1) | bits[i + j];
+        cw.push(v8);
+      }
+      for (let i = 0; cw.length < dataCodewords; i++) cw.push(i % 2 === 0 ? 0xEC : 0x11);
+
+      // GF(256) con polinomio 0x11D para Reed-Solomon
+      const exp = new Uint8Array(512), log = new Uint8Array(256);
+      let x = 1;
+      for (let i = 0; i < 255; i++) {
+        exp[i] = x; log[x] = i;
+        x <<= 1; if (x & 0x100) x ^= 0x11D;
+      }
+      for (let i = 255; i < 512; i++) exp[i] = exp[i - 255];
+      const gfMul = (a, b) => (a && b) ? exp[log[a] + log[b]] : 0;
+
+      function rsEncode(block, ecLen) {
+        let gen = [1];
+        for (let i = 0; i < ecLen; i++) {
+          const next = new Array(gen.length + 1).fill(0);
+          for (let j = 0; j < gen.length; j++) {
+            next[j] ^= gen[j];
+            next[j + 1] ^= gfMul(gen[j], exp[i]);
+          }
+          gen = next;
+        }
+        const rem = new Array(ecLen).fill(0);
+        for (const b of block) {
+          const factor = b ^ rem.shift();
+          rem.push(0);
+          for (let j = 0; j < ecLen; j++) rem[j] ^= gfMul(gen[j + 1], factor);
+        }
+        return rem;
+      }
+
+      const numBlocks = sp.blocks || 1;
+      const bSize = dataCodewords / numBlocks;
+      const dataBlocks = [], ecBlocks = [];
+      for (let i = 0; i < numBlocks; i++) {
+        const blk = cw.slice(i * bSize, (i + 1) * bSize);
+        dataBlocks.push(blk);
+        ecBlocks.push(rsEncode(blk, sp.ec));
+      }
+      const stream = [];
+      for (let i = 0; i < bSize; i++) for (const blk of dataBlocks) stream.push(blk[i]);
+      for (let i = 0; i < sp.ec; i++) for (const blk of ecBlocks) stream.push(blk[i]);
+
+      const mat = Array.from({ length: size }, () => new Int8Array(size).fill(-1));
+      const isFunc = Array.from({ length: size }, () => new Uint8Array(size));
+      const setMod = (r, c, val, fn = true) => { mat[r][c] = val ? 1 : 0; if (fn) isFunc[r][c] = 1; };
+
+      // Patrones de búsqueda (finders) y separadores
+      function drawFinder(r0, c0) {
+        for (let dr = -1; dr <= 7; dr++) {
+          for (let dc = -1; dc <= 7; dc++) {
+            const r = r0 + dr, c = c0 + dc;
+            if (r < 0 || c < 0 || r >= size || c >= size) continue;
+            const dark = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6 &&
+              (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
+            setMod(r, c, dark, true);
+          }
+        }
+      }
+      drawFinder(0, 0);
+      drawFinder(0, size - 7);
+      drawFinder(size - 7, 0);
+
+      // Patrones de alineación
+      for (const ar of sp.align) {
+        for (const ac of sp.align) {
+          if (isFunc[ar][ac]) continue;
+          for (let dr = -2; dr <= 2; dr++) {
+            for (let dc = -2; dc <= 2; dc++) {
+              const dark = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;
+              setMod(ar + dr, ac + dc, dark, true);
+            }
+          }
+        }
+      }
+
+      // Líneas de sincronización y módulo oscuro fijo
+      for (let i = 8; i < size - 8; i++) {
+        setMod(6, i, i % 2 === 0, true);
+        setMod(i, 6, i % 2 === 0, true);
+      }
+      setMod(size - 8, 8, 1, true);
+
+      // Reservar bits de formato (ECC-L = 01, máscara 0 = 000 -> 15 bits = 0x77C4)
+      const fmtBits = 0x77C4;
+      for (let i = 0; i < 15; i++) {
+        const bit = (fmtBits >> i) & 1;
+        if (i < 6) setMod(i, 8, bit, true);
+        else if (i < 8) setMod(i + 1, 8, bit, true);
+        else setMod(size - 15 + i, 8, bit, true);
+
+        if (i < 8) setMod(8, size - 1 - i, bit, true);
+        else if (i < 9) setMod(8, 15 - i, bit, true);
+        else setMod(8, 14 - i, bit, true);
+      }
+
+      // Colocar bits en zigzag con máscara 0: (r + c) % 2 === 0
+      let bitIdx = 0;
+      const totalBits = stream.length * 8;
+      for (let col = size - 1; col >= 1; col -= 2) {
+        if (col === 6) col--;
+        const upward = ((size - 1 - col) >> 1) % 2 === 0;
+        for (let step = 0; step < size; step++) {
+          const r = upward ? (size - 1 - step) : step;
+          for (let dx = 0; dx < 2; dx++) {
+            const c = col - dx;
+            if (isFunc[r][c]) continue;
+            const rawBit = bitIdx < totalBits
+              ? ((stream[bitIdx >> 3] >> (7 - (bitIdx & 7))) & 1)
+              : 0;
+            bitIdx++;
+            mat[r][c] = rawBit ^ (((r + c) % 2 === 0) ? 1 : 0);
+          }
+        }
+      }
+      return mat;
+    }
+
+    function qrMatrixToSvg(mat) {
+      const n = mat.length, pad = 4, total = n + pad * 2;
+      let rects = '';
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          if (mat[r][c] === 1) rects += `<rect x="${c + pad}" y="${r + pad}" width="1" height="1"/>`;
+        }
+      }
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#fff"/><g fill="#102a40">${rects}</g></svg>`;
+    }
+
+    const qrUrl = document.getElementById('qr-url');
+    const qrPreview = document.getElementById('qr-preview');
+    const qrStatus = document.getElementById('qr-status');
+    let lastQrSvg = '';
+
+    function renderQr() {
+      const url = qrUrl.value.trim() || 'https://cabe-2r.pages.dev/';
+      try {
+        lastQrSvg = qrMatrixToSvg(generateQrMatrix(url));
+        qrPreview.innerHTML = lastQrSvg;
+        qrStatus.textContent = 'QR listo (' + new TextEncoder().encode(url).length + ' bytes · sin conexión).';
+      } catch (err) {
+        qrPreview.innerHTML = '';
+        qrStatus.textContent = err.message;
+      }
+    }
+
+    qrUrl.value = location.protocol.startsWith('http') ? location.href : 'https://cabe-2r.pages.dev/';
+    qrUrl.oninput = renderQr;
+    renderQr();
+
+    document.getElementById('btn-copy-url').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(qrUrl.value.trim());
+        qrStatus.textContent = 'URL copiada al portapapeles.';
+      } catch {
+        qrStatus.textContent = 'Copia manualmente el texto de la casilla.';
+      }
+    };
+
+    document.getElementById('btn-dl-qr').onclick = () => {
+      if (!lastQrSvg) return;
+      const blob = new Blob([lastQrSvg], { type: 'image/svg+xml;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'CABE_2R_QR.svg';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
 
     choose(2);
   </script>
