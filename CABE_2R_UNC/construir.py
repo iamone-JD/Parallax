@@ -1,4 +1,4 @@
-"""Construye y valida todos los artefactos del piloto CABE / 2R.
+"""Construye y valida todos los artefactos de Parallax (Laboratorio 2R).
 
 Ejecuta en secuencia:
   1. generar.py     -> regenera web/A.glb, web/B.glb, web/C.glb, web/AB.glb

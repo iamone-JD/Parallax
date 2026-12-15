@@ -1,4 +1,4 @@
-"""Genera los modelos 3D glTF binario (.glb) para el piloto CABE / 2R.
+"""Genera los modelos 3D glTF binario (.glb) para Parallax (Laboratorio 2R).
 
 Modelos generados en web/:
   - A.glb  : Postura A (0°, 90°) — codo abajo/derecha, alcanza (20, 20) cm
@@ -190,7 +190,7 @@ def build_model_glb(label: str, arms, expected_xy, out_dir: Path) -> Path:
         })
 
     gltf = {
-        'asset': {'version': '2.0', 'generator': 'CABE-2R generar.py'},
+        'asset': {'version': '2.0', 'generator': 'Parallax-2R generar.py'},
         'scene': 0,
         'scenes': [{'nodes': [0]}],
         'nodes': [{'mesh': 0}],

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="CABE / 2R · Laboratorio interactivo de cinemática directa e inversa en 3D y realidad aumentada para un brazo robótico plano de dos eslabones.">
-  <title>CABE • Laboratorio 2R</title>
+  <meta name="description" content="Parallax · Laboratorio interactivo de cinemática directa e inversa en 3D y realidad aumentada para un brazo robótico plano de dos eslabones.">
+  <title>Parallax • Laboratorio 2R</title>
   <script type="module" src="view.js"></script>
   <style>
     * { box-sizing: border-box; }
@@ -370,7 +370,7 @@
 </head>
 <body>
   <header>
-    <b>CABE / 2R</b>
+    <b id="app-brand">Parallax</b>
     <small>Robótica · Laboratorio 2R</small>
   </header>
 
@@ -581,7 +581,7 @@
         <div class="qr-controls">
           <div class="field">
             <label for="qr-url">URL pública (Cloudflare Pages / GitHub Pages)</label>
-            <input id="qr-url" type="url" placeholder="https://cabe-2r.pages.dev/">
+            <input id="qr-url" type="url" placeholder="https://parallax-2r.pages.dev/">
           </div>
           <div class="row-actions">
             <button type="button" id="btn-copy-url">Copiar URL</button>
@@ -594,6 +594,10 @@
   </div>
 
   <script>
+    // Nombre de marca centralizado (cambiar aquí si cambia el nombre del proyecto)
+    const APP_NAME = 'Parallax';
+    const APP_DEFAULT_URL = 'https://parallax-2r.pages.dev/';
+
     const files = ['A.glb', 'B.glb', 'C.glb', 'AB.glb'];
     const presets = [[0, 90], [90, -90], [0, 0], [0, 90]];
     const v = document.getElementById('v');
@@ -942,7 +946,7 @@
       }
 
       const gltf = {
-        asset: { version: '2.0', generator: 'CABE-2R live-js' },
+        asset: { version: '2.0', generator: APP_NAME + '-2R live-js' },
         scene: 0,
         scenes: [{ nodes: [0] }],
         nodes: [{ mesh: 0 }],
@@ -1413,7 +1417,7 @@
     let lastQrSvg = '';
 
     function renderQr() {
-      const url = qrUrl.value.trim() || 'https://cabe-2r.pages.dev/';
+      const url = qrUrl.value.trim() || APP_DEFAULT_URL;
       try {
         lastQrSvg = qrMatrixToSvg(generateQrMatrix(url));
         qrPreview.innerHTML = lastQrSvg;
@@ -1424,7 +1428,7 @@
       }
     }
 
-    qrUrl.value = location.protocol.startsWith('http') ? location.href : 'https://cabe-2r.pages.dev/';
+    qrUrl.value = location.protocol.startsWith('http') ? location.href : APP_DEFAULT_URL;
     qrUrl.oninput = renderQr;
     renderQr();
 
@@ -1442,7 +1446,7 @@
       const blob = new Blob([lastQrSvg], { type: 'image/svg+xml;charset=utf-8' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = 'CABE_2R_QR.svg';
+      a.download = APP_NAME + '_2R_QR.svg';
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     };

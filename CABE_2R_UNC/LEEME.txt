@@ -1,4 +1,4 @@
-CABE / 2R · Piloto independiente propuesto para la UNC
+Parallax · Laboratorio 2R (Piloto independiente propuesto para la UNC)
 1. Descomprime el ZIP. Windows o macOS, abre Respaldo_3D.html con Chrome o Edge en la laptop. No requiere servidor, Internet ni Python. Este archivo es solo para 3D. Activa aceleración gráfica si WebGL falla.
 2. Para probar la cámara, publica solo la carpeta web en un alojamiento HTTPS. En Cloudflare entra en Workers & Pages, crea un proyecto Pages por Direct Upload y arrastra la carpeta web con index.html en la raíz. El contenido será público. Guía https://developers.cloudflare.com/pages/get-started/direct-upload/
 3. Abre el enlace pages.dev desde Chrome Android o Safari iPhone en el teléfono. Evita navegadores integrados en redes sociales. Confirma primero la compatibilidad en https://modelviewer.dev/examples/augmented-reality.html . Si no aparece el botón de RA usa otro dispositivo compatible.
