@@ -99,7 +99,55 @@
       max-height: 36vh;
       background: rgba(4, 11, 20, 0.58);
     }
-    body.xr-active .hint-bottom { display: none; }
+    body.xr-active .hint-bottom,
+    body.xr-active .cam-pip { display: none !important; }
+    .cam-pip {
+      display: none;
+      position: fixed;
+      left: 14px;
+      bottom: 62px;
+      width: 220px;
+      border-radius: 14px;
+      overflow: hidden;
+      background: #030a12;
+      border: 1px solid var(--border);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      z-index: 12;
+    }
+    .cam-pip.active { display: block; }
+    .cam-pip .cam-stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: #02070d;
+    }
+    .cam-pip video,
+    .cam-pip canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+    }
+    .cam-pip .cam-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 5px 8px;
+      font: 600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--accent);
+      background: rgba(7, 20, 34, 0.92);
+      border-top: 1px solid var(--border);
+    }
+    .cam-pip .cam-bar.pinching { color: var(--orange); }
+    @media (max-width: 720px) {
+      .cam-pip {
+        top: 66px;
+        bottom: auto;
+        width: 144px;
+      }
+    }
     .tag {
       font: 700 10.5px ui-monospace, SFMono-Regular, Menlo, monospace;
       letter-spacing: 0.8px;
@@ -250,7 +298,7 @@
   <div class="hud-top">
     <div class="brand-pill">
       <b>Parallax // Holo-2R</b>
-      <span class="tag" id="phase-tag">Fase B · WebXR + 60 FPS</span>
+      <span class="tag" id="phase-tag">Fase C · Manos + WebXR</span>
     </div>
     <a class="back-link" href="index.html">← Prácticas 01–03</a>
   </div>
@@ -269,16 +317,18 @@
     <div id="status-bar" class="status-bar ok">2 SOLUCIONES · CODO ABAJO</div>
 
     <button type="button" id="btn-xr" class="xr-cta" disabled>Comprobando WebXR…</button>
+    <button type="button" id="btn-cam" class="xr-cta" aria-pressed="false">✋ Control por cámara (Manos)</button>
 
     <div class="btn-grid">
       <button type="button" id="btn-flip">Invertir codo</button>
       <button type="button" id="btn-ghost" aria-pressed="true">Fantasma: ON</button>
       <button type="button" id="btn-trail" aria-pressed="true">Estela 3D: ON</button>
       <button type="button" id="btn-clear-trail">Limpiar estela</button>
+      <button type="button" id="btn-bloom" aria-pressed="true">Bloom: ON</button>
+      <button type="button" id="btn-theme">Tema claro</button>
       <button type="button" id="btn-top">Vista superior</button>
       <button type="button" id="btn-3d">Vista 3D</button>
-      <button type="button" id="btn-theme">Tema claro</button>
-      <button type="button" id="btn-reset-len">Reset 20/20</button>
+      <button type="button" id="btn-reset-len" style="grid-column:span 2">Reset longitudes 20 / 20 cm</button>
     </div>
 
     <p class="hud-title">Geometría maleable</p>
@@ -298,8 +348,19 @@
     </div>
   </aside>
 
+  <div class="cam-pip" id="cam-pip" aria-label="Vista de seguimiento de manos por cámara">
+    <div class="cam-stage">
+      <video id="cam-video" playsinline muted></video>
+      <canvas id="cam-overlay"></canvas>
+    </div>
+    <div class="cam-bar" id="cam-bar">
+      <span id="cam-state">BUSCANDO MANO</span>
+      <span>PELLIZCA</span>
+    </div>
+  </div>
+
   <div class="hint-bottom">
-    <b>Arrastra el nodo naranja o toca el plano</b> para manipular el brazo en tiempo real. Arrastra fuera del nodo para girar la cámara.
+    <b>Arrastra el nodo naranja</b> o activa <b>Control por cámara</b> y haz pellizco (pulgar + índice) en el aire para mover el brazo.
   </div>
 
   <div id="error-box">
@@ -313,6 +374,9 @@
   <script type="module">
     import * as THREE from 'three';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 
     // --- Matemática de Cinemática Inversa General (L1, L2 arbitrarios en cm) ---
     function normDeg(d) {
@@ -409,6 +473,7 @@
     let useElbowUp = false;
     let showGhost = true;
     let showTrail = true;
+    let bloomEnabled = true;
     let isLight = false;
     let isDragging = false;
 
@@ -424,6 +489,17 @@
 
     const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.02, 20);
     camera.position.set(0.32, 0.56, 0.44);
+
+    // Post-procesado holográfico Stark (UnrealBloomPass; se desactiva en WebXR y tema claro)
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.55,
+      0.45,
+      0.35,
+    );
+    composer.addPass(bloomPass);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -755,6 +831,7 @@
     const btnFlip = document.getElementById('btn-flip');
     const btnGhost = document.getElementById('btn-ghost');
     const btnTrail = document.getElementById('btn-trail');
+    const btnBloom = document.getElementById('btn-bloom');
     const btnTheme = document.getElementById('btn-theme');
     const sL1 = document.getElementById('s-l1');
     const sL2 = document.getElementById('s-l2');
@@ -772,6 +849,11 @@
       trailLine.visible = showTrail;
       btnTrail.setAttribute('aria-pressed', String(showTrail));
       btnTrail.textContent = showTrail ? 'Estela 3D: ON' : 'Estela 3D: OFF';
+    };
+    btnBloom.onclick = () => {
+      bloomEnabled = !bloomEnabled;
+      btnBloom.setAttribute('aria-pressed', String(bloomEnabled));
+      btnBloom.textContent = bloomEnabled ? 'Bloom: ON' : 'Bloom: OFF';
     };
     document.getElementById('btn-clear-trail').onclick = clearTrail;
     document.getElementById('btn-top').onclick = () => {
@@ -941,7 +1023,7 @@
           workspaceRoot.visible = true;
           controls.enabled = true;
           btnXr.textContent = '✦ Entrar en RA / Gafas (WebXR)';
-          phaseTag.textContent = 'Fase B · WebXR + 60 FPS';
+          phaseTag.textContent = 'Fase C · Manos + WebXR';
         });
 
         renderer.xr.setReferenceSpaceType('local-floor');
@@ -953,6 +1035,162 @@
     };
 
     initWebXRButton();
+
+    // --- Fase C: Control por manos en el aire (Webcam + MediaPipe Hand Landmarker local) ---
+    const btnCam = document.getElementById('btn-cam');
+    const camPip = document.getElementById('cam-pip');
+    const camVideo = document.getElementById('cam-video');
+    const camOverlay = document.getElementById('cam-overlay');
+    const camCtx = camOverlay.getContext('2d');
+    const camBar = document.getElementById('cam-bar');
+    const camState = document.getElementById('cam-state');
+
+    const HAND_CONNECTIONS = [
+      [0,1],[1,2],[2,3],[3,4],
+      [0,5],[5,6],[6,7],[7,8],
+      [5,9],[9,10],[10,11],[11,12],
+      [9,13],[13,14],[14,15],[15,16],
+      [13,17],[17,18],[18,19],[19,20],[0,17],
+    ];
+    let camActive = false;
+    let camStream = null;
+    let handLandmarker = null;
+    let lastVideoTime = -1;
+    let camPinching = false;
+
+    async function loadHandLandmarker() {
+      if (handLandmarker) return handLandmarker;
+      const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
+      const fileset = await vision.FilesetResolver.forVisionTasks(
+        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm',
+      );
+      const modelUrl = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+      try {
+        handLandmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+          baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
+          runningMode: 'VIDEO',
+          numHands: 1,
+        });
+      } catch {
+        handLandmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+          baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
+          runningMode: 'VIDEO',
+          numHands: 1,
+        });
+      }
+      return handLandmarker;
+    }
+
+    function stopCamControl() {
+      camActive = false;
+      camPinching = false;
+      if (camStream) {
+        camStream.getTracks().forEach((t) => t.stop());
+        camStream = null;
+      }
+      camVideo.srcObject = null;
+      camPip.classList.remove('active');
+      btnCam.setAttribute('aria-pressed', 'false');
+      btnCam.textContent = '✋ Control por cámara (Manos)';
+      handleSphere.scale.setScalar(1.0);
+    }
+
+    btnCam.onclick = async () => {
+      if (camActive) {
+        stopCamControl();
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        btnCam.textContent = 'Cámara no disponible en este navegador';
+        return;
+      }
+      btnCam.disabled = true;
+      btnCam.textContent = 'Cargando modelo de manos…';
+      try {
+        await loadHandLandmarker();
+        camStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false,
+        });
+        camVideo.srcObject = camStream;
+        await camVideo.play();
+        camOverlay.width = camVideo.videoWidth || 320;
+        camOverlay.height = camVideo.videoHeight || 240;
+        camActive = true;
+        lastVideoTime = -1;
+        camPip.classList.add('active');
+        btnCam.setAttribute('aria-pressed', 'true');
+        btnCam.textContent = '✋ Detener cámara';
+      } catch (err) {
+        stopCamControl();
+        btnCam.textContent = 'Permiso de cámara denegado o sin conexión';
+        console.warn('Cam hand tracking error:', err);
+      } finally {
+        btnCam.disabled = false;
+      }
+    };
+
+    function updateCamHands() {
+      if (!camActive || !handLandmarker || xrSession) return;
+      if (camVideo.readyState < 2 || camVideo.currentTime === lastVideoTime) return;
+      lastVideoTime = camVideo.currentTime;
+
+      const res = handLandmarker.detectForVideo(camVideo, performance.now());
+      const w = camOverlay.width;
+      const h = camOverlay.height;
+      camCtx.clearRect(0, 0, w, h);
+
+      if (!res.landmarks || res.landmarks.length === 0) {
+        camPinching = false;
+        camBar.classList.remove('pinching');
+        camState.textContent = 'BUSCANDO MANO';
+        handleSphere.scale.setScalar(1.0);
+        return;
+      }
+
+      const lm = res.landmarks[0];
+      const thumb = lm[4];
+      const index = lm[8];
+      const pinchDist = Math.hypot(thumb.x - index.x, thumb.y - index.y);
+      // Histéresis para evitar parpadeo al sostener el pellizco
+      if (!camPinching && pinchDist < 0.065) camPinching = true;
+      else if (camPinching && pinchDist > 0.088) camPinching = false;
+
+      const strokeColor = camPinching ? '#ff6a1a' : '#22d3ee';
+      camCtx.strokeStyle = strokeColor;
+      camCtx.lineWidth = 2;
+      for (const [a, b] of HAND_CONNECTIONS) {
+        camCtx.beginPath();
+        camCtx.moveTo(lm[a].x * w, lm[a].y * h);
+        camCtx.lineTo(lm[b].x * w, lm[b].y * h);
+        camCtx.stroke();
+      }
+      camCtx.fillStyle = '#ffffff';
+      for (const pt of [thumb, index]) {
+        camCtx.beginPath();
+        camCtx.arc(pt.x * w, pt.y * h, 4.5, 0, Math.PI * 2);
+        camCtx.fill();
+      }
+
+      if (camPinching) {
+        camBar.classList.add('pinching');
+        camState.textContent = 'AGARRADO · MOVIENDO';
+        const midX = 1 - (thumb.x + index.x) * 0.5;
+        const midY = 1 - (thumb.y + index.y) * 0.5;
+        const nextX = Math.max(-10, Math.min(48, -10 + midX * 58));
+        const nextY = Math.max(-10, Math.min(32, -10 + midY * 42));
+        targetX += (nextX - targetX) * 0.35;
+        targetY += (nextY - targetY) * 0.35;
+        pushTrailPoint(targetX, targetY);
+        handleSphere.scale.setScalar(1.28);
+      } else {
+        camBar.classList.remove('pinching');
+        camState.textContent = 'MANO DETECTADA';
+        handleSphere.scale.setScalar(1.0);
+      }
+    }
+
+    window.addEventListener('beforeunload', stopCamControl);
 
     // --- Bucle de animación a 60–90 fps (compatible con WebXR) ---
     let curA = 0, curB = Math.PI / 2;
@@ -1038,8 +1276,16 @@
         statusBar.textContent = 'FUERA DE ALCANCE · r > ' + ik.rMax + ' cm';
       }
 
-      if (!xrSession) controls.update();
-      renderer.render(scene, camera);
+      if (!xrSession) {
+        updateCamHands();
+        controls.update();
+      }
+
+      if (bloomEnabled && !xrSession && !isLight) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
     }
 
     window.addEventListener('resize', () => {
@@ -1047,6 +1293,7 @@
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
+      composer.setSize(window.innerWidth, window.innerHeight);
     });
 
     updateRings();

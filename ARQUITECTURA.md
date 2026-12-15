@@ -8,11 +8,11 @@ Documento vivo que resume qué hace el proyecto, su arquitectura, stack tecnoló
 
 **Parallax** es un laboratorio educativo web en 3D y Realidad Aumentada (RA) orientado a la enseñanza de robótica plana (brazo 2R de 2 grados de libertad), nacido como piloto independiente propuesto para la UNC.
 
-### Capacidades implementadas (v1.2 — Etapas 1 a 3 + Fases A y B Holográficas)
+### Capacidades implementadas (v1.3 — Etapas 1 a 3 + Fases A, B y C Holográficas)
 - **Práctica 01 · Reto (Cinemática directa):** selector de posturas `A (0°/90°)`, `B (90°/−90°)`, `C (0°/0°)` y comparación simultánea `A+B` (postura B translúcida con `alphaMode: "BLEND"`), seguimiento de progreso (`0/2 → 2/2`) y leyenda de colores.
 - **Práctica 02 · Ángulos (Espacio de trabajo):** sliders continuos de `a` y `b`, diagrama 2D SVG en tiempo real con alcance máximo $R = 40\text{ cm}$ y generación dinámica de `.glb` en el navegador (`Blob` URL).
 - **Práctica 03 · Cinemática inversa:** selección interactiva de cualquier objetivo `(x, y)` tocando el tablero 2D o con sliders; cálculo analítico de 2 soluciones (codo abajo / codo arriba), comparación dual 3D con objetivo móvil, detección de singularidades (`r = 40 cm`, `r = 0 cm`) y puntos fuera de alcance.
-- **Modo Holograma 3D y WebXR (`web/holo.html` — Fases A y B):** escena articulada en **Three.js 0.170.0** a 60–90 fps con estética Stark/HUD, arrastre directo en 3D (raycasting), cinemática inversa general con $L_1, L_2 \in [10, 30]\text{ cm}$ (anillo $R_{\max}$ y zona muerta interior $R_{\min}$), brazo fantasma sincronizado, estela 3D, sesión **WebXR `immersive-ar`** con retícula `hit-test` para anclar sobre una mesa real, y **Hand Tracking `XRHand`** (*pinch-to-grab* entre `thumb-tip` e `index-finger-tip` para gafas MR/RA).
+- **Modo Holograma 3D, WebXR y Control por Manos (`web/holo.html` — Fases A, B y C):** escena articulada en **Three.js 0.170.0** a 60–90 fps con post-procesado neón (`UnrealBloomPass`), arrastre directo en 3D (raycasting), cinemática inversa general con $L_1, L_2 \in [10, 30]\text{ cm}$ (anillo $R_{\max}$ y zona muerta interior $R_{\min}$), brazo fantasma sincronizado, estela 3D, sesión **WebXR `immersive-ar`** con `hit-test` y **Hand Tracking `XRHand`** (gafas MR/RA), y **control por manos en el aire mediante cámara web** (**MediaPipe Hand Landmarker 0.10.14** 100% local en el navegador con vista PIP espejo y pellizco con histéresis).
 - **Realidad Aumentada móvil:** soporte para WebXR (con barra HUD flotante dentro de cámara en Android Chrome para alternar `A`, `B`, `C` y `A+B` sin perder el anclaje), Scene Viewer (Android) y Quick Look (iOS Safari).
 - **Herramientas de aula:** panel de registro del piloto con cronómetro, persistencia en `localStorage` y exportación RFC 4180 a `registro.csv`; generador de códigos QR ISO/IEC 18004 (Versiones 1–6) 100% offline en SVG apuntando por defecto a `https://iamone-jd.github.io/Parallax/`.
 - **Respaldo 100% offline:** archivo único `Respaldo_3D.html` que funciona con doble clic sin servidor ni Internet.
@@ -46,7 +46,7 @@ flowchart LR
 |---|---|---|
 | Generación 3D offline | **Python 3** (biblioteca estándar) | Genera `.glb` binarios glTF 2.0 válidos sin dependencias externas (`generar.py`), empaqueta offline (`empaquetar.py`) y valida/zipea (`construir.py`). |
 | Visor 3D y RA (Piloto) | **HTML5 / CSS3 / JS ES6+**, **`@google/model-viewer` 4.x** (`web/view.js`) | Interfaz de las prácticas 01–03, WebXR DOM Overlay, generación dinámica de `.glb` en JS puro, diagrama 2D SVG y QR offline. |
-| Laboratorio Holográfico | **Three.js 0.170.0** + **WebXR Device API** (`immersive-ar`, `hit-test`, `hand-tracking`, `dom-overlay`) | Escena articulada jerárquica en metros reales (`workspaceRoot`), manipulación directa 3D y por pellizco `XRHand`, IK general ($L_1, L_2$), brazo fantasma y estela 3D (`web/holo.html`). |
+| Laboratorio Holográfico | **Three.js 0.170.0** (`UnrealBloomPass`) + **WebXR Device API** + **MediaPipe Tasks Vision 0.10.14** (`HandLandmarker`) | Escena articulada en metros reales (`workspaceRoot`), resplandor neón Stark, manipulación 3D, WebXR `XRHand` y control por gestos con cámara 100% local (`web/holo.html`). |
 | Pruebas automatizadas | **Python 3** + **Node.js 22** (`tests/verificar.mjs`) | Validación binaria glTF 2.0, sintaxis JS, exactitud FK/IK (fija y general), GLB dinámico, CSV RFC 4180 y matriz QR. |
 | CI / CD y Hosting | **GitHub Actions** + **GitHub Pages** (`_headers` para Cloudflare Pages) | Verificación automática en `dev`/`main` y publicación HTTPS en `https://iamone-jd.github.io/Parallax/`. |
 
@@ -89,4 +89,5 @@ flowchart LR
 | **Infraestructura v1.0** | Completada | Rebranding provisional a **Parallax**, `README.md`, suite `tests/verificar.mjs` y despliegue automático en GitHub Pages (`main`). |
 | **Fase A (Holograma 3D)** | Completada | Laboratorio holográfico manipulable en vivo a 60 fps (`web/holo.html` con Three.js): arrastre directo de la punta en 3D, IK general ($L_1, L_2$ configurables + zona muerta interior), brazo fantasma sincronizado, estela 3D, HUD estilo Stark y raíz espacial en metros lista para WebXR. |
 | **Fase B (WebXR + Hand Tracking)** | Completada | Sesión `immersive-ar` en `holo.html` con passthrough transparente, retícula `hit-test` para anclar sobre mesa, DOM Overlay y detección de manos `XRHand` (*pinch-to-grab* en gafas MR/RA). |
-| **Fase C (Gestos con webcam)** | Siguiente | Control opcional sin gafas usando MediaPipe Hand Landmarker desde la cámara de laptop/PC. |
+| **Fase C (Gestos con webcam + Bloom)** | Completada | Control por manos en el aire sin gafas usando MediaPipe Hand Landmarker 100% local (vista PIP espejo, 21 puntos, pellizco con histéresis) + efecto neón `UnrealBloomPass` conmutable en `holo.html`. |
+| **Fase D (Trayectorias y evaluación)** | Propuesta | Trayectorias automáticas (círculo/cuadrado/línea) y cuestionario guiado conectado a `registro.csv`. |

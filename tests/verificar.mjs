@@ -172,7 +172,19 @@ if (solveIKGeneral(5, 0, 25, 15).status !== 'out-min') throw new Error('Esperada
 if (solveIKGeneral(45, 0, 25, 15).status !== 'out-max') throw new Error('Esperada out-max en r=45 > 40');
 if (solveIKGeneral(40, 0, 25, 15).status !== 'singular-max') throw new Error('Esperada singular-max en r=40');
 if (solveIKGeneral(10, 0, 25, 15).status !== 'singular-min') throw new Error('Esperada singular-min en r=10');
-for (const token of ['immersive-ar', 'hand-tracking', 'hit-test', 'thumb-tip', 'index-finger-tip', 'setAnimationLoop']) {
-  if (!holoHtml.includes(token)) throw new Error(`Falta integración WebXR Fase B (${token}) en holo.html`);
+for (const token of [
+  'immersive-ar',
+  'hand-tracking',
+  'hit-test',
+  'thumb-tip',
+  'index-finger-tip',
+  'setAnimationLoop',
+  'UnrealBloomPass',
+  'EffectComposer',
+  'HandLandmarker',
+  'getUserMedia',
+  'stopCamControl',
+]) {
+  if (!holoHtml.includes(token)) throw new Error(`Falta integración Fase B/C (${token}) en holo.html`);
 }
-console.log('[PASS] 6. holo.html solveIKGeneral() + integración WebXR/XRHand validados');
+console.log('[PASS] 6. holo.html solveIKGeneral() + WebXR/XRHand + MediaPipe + Bloom validados');
