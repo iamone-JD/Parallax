@@ -32,7 +32,7 @@ jobs:
       - name: Configurar Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Generar y validar GLB, Respaldo_3D.html y ZIP
         run: python3 CABE_2R_UNC/construir.py

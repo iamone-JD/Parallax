@@ -30,6 +30,31 @@
       font-size: 24px;
       letter-spacing: -1px;
     }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .holo-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #071525;
+      color: #67e8f9;
+      border: 1px solid #164e63;
+      transition: transform .12s ease, border-color .15s ease;
+    }
+    .holo-link:hover {
+      border-color: #22d3ee;
+      transform: translateY(-1px);
+    }
     small {
       font: bold 11px ui-monospace, SFMono-Regular, Menlo, monospace;
       letter-spacing: 1px;
@@ -371,7 +396,10 @@
 <body>
   <header>
     <b id="app-brand">Parallax</b>
-    <small>Robótica · Laboratorio 2R</small>
+    <div class="header-right">
+      <a class="holo-link" id="holo-link" href="holo.html">✦ Modo Holograma 3D</a>
+      <small>Robótica · Laboratorio 2R</small>
+    </div>
   </header>
 
   <main>
@@ -580,8 +608,8 @@
         <div class="qr-preview" id="qr-preview" aria-label="Código QR de la práctica"></div>
         <div class="qr-controls">
           <div class="field">
-            <label for="qr-url">URL pública (Cloudflare Pages / GitHub Pages)</label>
-            <input id="qr-url" type="url" placeholder="https://parallax-2r.pages.dev/">
+            <label for="qr-url">URL pública (GitHub Pages / Cloudflare Pages)</label>
+            <input id="qr-url" type="url" placeholder="https://iamone-jd.github.io/Parallax/">
           </div>
           <div class="row-actions">
             <button type="button" id="btn-copy-url">Copiar URL</button>
@@ -596,7 +624,7 @@
   <script>
     // Nombre de marca centralizado (cambiar aquí si cambia el nombre del proyecto)
     const APP_NAME = 'Parallax';
-    const APP_DEFAULT_URL = 'https://parallax-2r.pages.dev/';
+    const APP_DEFAULT_URL = 'https://iamone-jd.github.io/Parallax/';
 
     const files = ['A.glb', 'B.glb', 'C.glb', 'AB.glb'];
     const presets = [[0, 90], [90, -90], [0, 0], [0, 90]];
@@ -1103,7 +1131,11 @@
       info.textContent = 'No se pudo cargar el modelo. Abre Respaldo_3D.html en Chrome con aceleración gráfica.';
     });
 
-    if (location.protocol === 'file:') v.removeAttribute('ar');
+    if (location.protocol === 'file:') {
+      v.removeAttribute('ar');
+      const hl = document.getElementById('holo-link');
+      if (hl) hl.style.display = 'none';
+    }
 
     btns.forEach((b, i) => { b.onclick = () => choose(i); });
     arBtns.forEach((b) => {

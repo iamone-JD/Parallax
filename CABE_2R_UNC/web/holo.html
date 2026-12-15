@@ -1,0 +1,870 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+  <meta name="description" content="Parallax Holo-2R · Laboratorio holográfico 3D manipulable en tiempo real con cinemática inversa y estética Stark.">
+  <title>Parallax • Laboratorio Holográfico 2R</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #040b14;
+      --panel: rgba(7, 20, 34, 0.78);
+      --border: rgba(34, 211, 238, 0.34);
+      --text: #dff6ff;
+      --muted: #7eb8cf;
+      --accent: #22d3ee;
+      --orange: #ff6a1a;
+      --ok: #34d399;
+      --warn: #fbbf24;
+    }
+    body.light {
+      --bg: #eef3f6;
+      --panel: rgba(255, 255, 255, 0.88);
+      --border: rgba(16, 42, 64, 0.18);
+      --text: #102a40;
+      --muted: #4b697a;
+      --accent: #0f766e;
+      --orange: #ea580c;
+      --ok: #0d684c;
+      --warn: #b45309;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.4 system-ui, -apple-system, sans-serif;
+    }
+    #stage {
+      position: fixed;
+      inset: 0;
+      touch-action: none;
+    }
+    .hud-top {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .brand-pill, .back-link {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 8px 14px;
+      backdrop-filter: blur(10px);
+      text-decoration: none;
+      color: var(--text);
+    }
+    .brand-pill b {
+      font-size: 16px;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+    }
+    .tag {
+      font: 700 10.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: var(--accent);
+      border: 1px solid var(--border);
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+    .back-link:hover { border-color: var(--accent); }
+    .hud-panel {
+      position: fixed;
+      right: 14px;
+      top: 68px;
+      width: min(310px, calc(100vw - 28px));
+      max-height: calc(100vh - 130px);
+      overflow-y: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 13px 14px;
+      backdrop-filter: blur(12px);
+      z-index: 10;
+    }
+    .hud-title {
+      font: 700 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin: 0 0 8px;
+    }
+    .telemetry {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .metric {
+      background: rgba(34, 211, 238, 0.08);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 6px 8px;
+    }
+    body.light .metric { background: rgba(16, 42, 64, 0.04); }
+    .metric span {
+      display: block;
+      font: 600 10px ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+    .metric strong {
+      font: 700 14px ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--text);
+    }
+    .status-bar {
+      font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 7px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      margin-bottom: 11px;
+    }
+    .status-bar.ok { color: var(--ok); border-color: rgba(52, 211, 153, 0.45); }
+    .status-bar.warn { color: var(--warn); border-color: rgba(251, 191, 36, 0.5); }
+    .btn-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin-bottom: 11px;
+    }
+    button {
+      font: 600 12.5px system-ui, -apple-system, sans-serif;
+      color: var(--text);
+      background: rgba(34, 211, 238, 0.09);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 9px;
+      cursor: pointer;
+      transition: border-color .15s ease, background-color .15s ease;
+    }
+    body.light button { background: #fff; }
+    button:hover { border-color: var(--accent); }
+    button[aria-pressed="true"] {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #03131d;
+    }
+    body.light button[aria-pressed="true"] { color: #fff; }
+    .slider-block { margin-bottom: 9px; }
+    .slider-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12.5px;
+      margin-bottom: 2px;
+    }
+    .slider-head strong {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--accent);
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .hint-bottom {
+      position: fixed;
+      left: 14px;
+      bottom: 14px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 8px 12px;
+      font-size: 12.5px;
+      color: var(--muted);
+      backdrop-filter: blur(10px);
+      max-width: min(460px, calc(100vw - 28px));
+      z-index: 10;
+    }
+    .hint-bottom b { color: var(--text); }
+    #error-box {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: #040b14;
+      color: #dff6ff;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+      z-index: 50;
+    }
+    #error-box a { color: #22d3ee; }
+    @media (max-width: 720px) {
+      .hud-panel {
+        top: auto;
+        bottom: 12px;
+        left: 12px;
+        right: 12px;
+        width: auto;
+        max-height: 44vh;
+      }
+      .hint-bottom { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div id="stage" aria-label="Escena holográfica 3D interactiva del brazo 2R"></div>
+
+  <div class="hud-top">
+    <div class="brand-pill">
+      <b>Parallax // Holo-2R</b>
+      <span class="tag">Fase A · 60 FPS</span>
+    </div>
+    <a class="back-link" href="index.html">← Prácticas 01–03</a>
+  </div>
+
+  <aside class="hud-panel" aria-label="Panel de telemetría y control holográfico">
+    <p class="hud-title">Telemetría en vivo</p>
+    <div class="telemetry">
+      <div class="metric"><span>X</span><strong id="m-x">20.0</strong></div>
+      <div class="metric"><span>Y</span><strong id="m-y">20.0</strong></div>
+      <div class="metric"><span>Radio r</span><strong id="m-r">28.3</strong></div>
+      <div class="metric"><span>θ₁ (a)</span><strong id="m-a">0.0°</strong></div>
+      <div class="metric"><span>θ₂ (b)</span><strong id="m-b">90.0°</strong></div>
+      <div class="metric"><span>Rango</span><strong id="m-range">0–40</strong></div>
+    </div>
+
+    <div id="status-bar" class="status-bar ok">2 SOLUCIONES · CODO ABAJO</div>
+
+    <div class="btn-grid">
+      <button type="button" id="btn-flip">Invertir codo</button>
+      <button type="button" id="btn-ghost" aria-pressed="true">Fantasma: ON</button>
+      <button type="button" id="btn-trail" aria-pressed="true">Estela 3D: ON</button>
+      <button type="button" id="btn-clear-trail">Limpiar estela</button>
+      <button type="button" id="btn-top">Vista superior</button>
+      <button type="button" id="btn-3d">Vista 3D</button>
+      <button type="button" id="btn-theme">Tema claro</button>
+      <button type="button" id="btn-reset-len">Reset 20/20</button>
+    </div>
+
+    <p class="hud-title">Geometría maleable</p>
+    <div class="slider-block">
+      <div class="slider-head">
+        <label for="s-l1">Eslabón 1 (L₁)</label>
+        <strong id="v-l1">20 cm</strong>
+      </div>
+      <input id="s-l1" type="range" min="10" max="30" step="1" value="20">
+    </div>
+    <div class="slider-block">
+      <div class="slider-head">
+        <label for="s-l2">Eslabón 2 (L₂)</label>
+        <strong id="v-l2">20 cm</strong>
+      </div>
+      <input id="s-l2" type="range" min="10" max="30" step="1" value="20">
+    </div>
+  </aside>
+
+  <div class="hint-bottom">
+    <b>Arrastra el nodo naranja o toca el plano</b> para manipular el brazo en tiempo real. Arrastra fuera del nodo para girar la cámara.
+  </div>
+
+  <div id="error-box">
+    <div>
+      <h2>No se pudo cargar el motor holográfico 3D</h2>
+      <p>El modo Holograma requiere conexión a Internet para cargar Three.js y WebGL activo.</p>
+      <p><a href="index.html">Volver al modo offline / Prácticas 01–03</a></p>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // --- Matemática de Cinemática Inversa General (L1, L2 arbitrarios en cm) ---
+    function normDeg(d) {
+      let x = ((d + 180) % 360 + 360) % 360 - 180;
+      if (Math.abs(x + 180) < 1e-6) x = 180;
+      return Math.abs(x) < 1e-6 ? 0 : x;
+    }
+
+    function solveIKGeneral(tx, ty, L1, L2) {
+      const r = Math.hypot(tx, ty);
+      const rMax = L1 + L2;
+      const rMin = Math.abs(L1 - L2);
+      const phi = Math.atan2(ty, tx);
+
+      if (r > rMax + 1e-4) {
+        const a = normDeg((phi * 180) / Math.PI);
+        return {
+          status: 'out-max',
+          r, rMin, rMax,
+          sol1: { a, b: 0 },
+          sol2: null,
+          clamped: { x: (rMax * tx) / r, y: (rMax * ty) / r },
+        };
+      }
+      if (r < rMin - 1e-4) {
+        const a = r < 1e-4 ? 0 : normDeg(((L1 >= L2 ? phi : phi + Math.PI) * 180) / Math.PI);
+        const cx = r < 1e-4 ? rMin : (rMin * tx) / r;
+        const cy = r < 1e-4 ? 0 : (rMin * ty) / r;
+        return {
+          status: 'out-min',
+          r, rMin, rMax,
+          sol1: { a, b: 180 },
+          sol2: null,
+          clamped: { x: cx, y: cy },
+        };
+      }
+      if (r < 0.05 && rMin < 0.05) {
+        return {
+          status: 'singular-min',
+          r, rMin, rMax,
+          sol1: { a: 0, b: 180 },
+          sol2: null,
+          clamped: { x: 0, y: 0 },
+        };
+      }
+
+      const cosB = Math.max(-1, Math.min(1, (r * r - L1 * L1 - L2 * L2) / (2 * L1 * L2)));
+      const bRad = Math.acos(cosB);
+      const b1 = normDeg((bRad * 180) / Math.PI);
+
+      if (Math.abs(r - rMax) <= 0.05 || Math.abs(b1) < 0.4) {
+        return {
+          status: 'singular-max',
+          r, rMin, rMax,
+          sol1: { a: normDeg((phi * 180) / Math.PI), b: 0 },
+          sol2: null,
+          clamped: { x: tx, y: ty },
+        };
+      }
+      if (Math.abs(r - rMin) <= 0.05 || Math.abs(b1 - 180) < 0.4) {
+        const a = normDeg(((L1 >= L2 ? phi : phi + Math.PI) * 180) / Math.PI);
+        return {
+          status: 'singular-min',
+          r, rMin, rMax,
+          sol1: { a, b: 180 },
+          sol2: null,
+          clamped: { x: tx, y: ty },
+        };
+      }
+
+      const a1 = normDeg(((phi - Math.atan2(L2 * Math.sin(bRad), L1 + L2 * Math.cos(bRad))) * 180) / Math.PI);
+      const a2 = normDeg(((phi - Math.atan2(L2 * Math.sin(-bRad), L1 + L2 * Math.cos(-bRad))) * 180) / Math.PI);
+      const b2 = normDeg((-bRad * 180) / Math.PI);
+      return {
+        status: 'two',
+        r, rMin, rMax,
+        sol1: { a: a1, b: b1 },
+        sol2: { a: a2, b: b2 },
+        clamped: { x: tx, y: ty },
+      };
+    }
+
+    function lerpAngleRad(cur, target, alpha) {
+      let diff = ((target - cur + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+      return cur + diff * alpha;
+    }
+
+    // --- Estado de la escena ---
+    const CM = 0.01;
+    let L1 = 20;
+    let L2 = 20;
+    let targetX = 20;
+    let targetY = 20;
+    let useElbowUp = false;
+    let showGhost = true;
+    let showTrail = true;
+    let isLight = false;
+    let isDragging = false;
+
+    const stage = document.getElementById('stage');
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    stage.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x040b14);
+
+    const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.02, 20);
+    camera.position.set(0.32, 0.56, 0.44);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.target.set(0.16, 0.05, -0.10);
+    controls.minDistance = 0.25;
+    controls.maxDistance = 2.2;
+    controls.update();
+
+    // Luces
+    const hemi = new THREE.HemisphereLight(0x88eeff, 0x091526, 0.9);
+    scene.add(hemi);
+    const dir = new THREE.DirectionalLight(0xffffff, 1.15);
+    dir.position.set(0.6, 1.2, 0.7);
+    scene.add(dir);
+    const rim = new THREE.PointLight(0x22d3ee, 0.8, 2.5);
+    rim.position.set(-0.3, 0.5, -0.4);
+    scene.add(rim);
+
+    // Raíz espacial en metros reales (lista para anclaje WebXR en Fase B)
+    const workspaceRoot = new THREE.Group();
+    scene.add(workspaceRoot);
+
+    // Tablero holográfico 52 x 32 cm
+    const boardMat = new THREE.MeshStandardMaterial({
+      color: 0x071525,
+      metalness: 0.35,
+      roughness: 0.45,
+      transparent: true,
+      opacity: 0.86,
+    });
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.012, 0.32), boardMat);
+    board.position.set(0.20, 0.006, -0.10);
+    workspaceRoot.add(board);
+
+    const boardEdge = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(0.52, 0.012, 0.32)),
+      new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.55 }),
+    );
+    boardEdge.position.copy(board.position);
+    workspaceRoot.add(boardEdge);
+
+    // Cuadrícula cada 5 cm + ejes X / Y resaltados
+    const gridGroup = new THREE.Group();
+    workspaceRoot.add(gridGroup);
+    function addLine(p1, p2, color, opacity = 0.32) {
+      const geo = new THREE.BufferGeometry().setFromPoints([p1, p2]);
+      const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity });
+      gridGroup.add(new THREE.Line(geo, mat));
+    }
+    for (let x = 0; x <= 40; x += 5) {
+      addLine(new THREE.Vector3(x * CM, 0.013, 0.04), new THREE.Vector3(x * CM, 0.013, -0.24), x === 0 ? 0xe0f7ff : 0x22d3ee, x === 0 ? 0.9 : 0.22);
+    }
+    for (let y = 0; y <= 20; y += 5) {
+      addLine(new THREE.Vector3(-0.04, 0.0135, -y * CM), new THREE.Vector3(0.44, 0.0135, -y * CM), y === 0 ? 0xe0f7ff : 0x22d3ee, y === 0 ? 0.9 : 0.22);
+    }
+
+    // Anillos de espacio de trabajo (R_max y R_min / zona muerta)
+    function makeCircleLine(radiusM, color, opacity) {
+      const pts = [];
+      const segs = 96;
+      for (let i = 0; i <= segs; i++) {
+        const th = (i / segs) * Math.PI * 2;
+        pts.push(new THREE.Vector3(Math.cos(th) * radiusM, 0.015, -Math.sin(th) * radiusM));
+      }
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      return new THREE.Line(geo, new THREE.LineBasicMaterial({ color, transparent: true, opacity }));
+    }
+    const outerRing = makeCircleLine(0.40, 0x22d3ee, 0.55);
+    const innerRing = makeCircleLine(0.01, 0xfbbf24, 0.65);
+    innerRing.visible = false;
+    workspaceRoot.add(outerRing, innerRing);
+
+    function updateRings() {
+      const rMax = (L1 + L2) * CM;
+      const rMin = Math.abs(L1 - L2) * CM;
+      outerRing.scale.set(rMax / 0.40, 1, rMax / 0.40);
+      if (rMin > 0.002) {
+        innerRing.visible = true;
+        innerRing.scale.set(rMin / 0.01, 1, rMin / 0.01);
+      } else {
+        innerRing.visible = false;
+      }
+    }
+
+    // Base fija en el origen (0, 0)
+    const base1 = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.044, 0.02, 32),
+      new THREE.MeshStandardMaterial({ color: 0x16314a, metalness: 0.5, roughness: 0.35 }),
+    );
+    base1.position.set(0, 0.022, 0);
+    const base2 = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.034, 0.02, 32),
+      new THREE.MeshStandardMaterial({ color: 0x0e2236, metalness: 0.6, roughness: 0.3 }),
+    );
+    base2.position.set(0, 0.042, 0);
+    workspaceRoot.add(base1, base2);
+
+    // Fábrica de brazo articulado jerárquico (sólido o fantasma)
+    function createArticulatedArm(ghost) {
+      const m1 = new THREE.MeshStandardMaterial({
+        color: 0x0fc7a3,
+        emissive: 0x074f45,
+        emissiveIntensity: ghost ? 0.25 : 0.45,
+        metalness: 0.35,
+        roughness: 0.3,
+        transparent: ghost,
+        opacity: ghost ? 0.26 : 1,
+        depthWrite: !ghost,
+      });
+      const m2 = new THREE.MeshStandardMaterial({
+        color: 0xff6a1a,
+        emissive: 0x6b2505,
+        emissiveIntensity: ghost ? 0.25 : 0.45,
+        metalness: 0.35,
+        roughness: 0.3,
+        transparent: ghost,
+        opacity: ghost ? 0.26 : 1,
+        depthWrite: !ghost,
+      });
+      const mj = new THREE.MeshStandardMaterial({
+        color: ghost ? 0x6ba7c4 : 0x132c44,
+        metalness: 0.5,
+        roughness: 0.3,
+        transparent: ghost,
+        opacity: ghost ? 0.24 : 1,
+        depthWrite: !ghost,
+      });
+
+      const root = new THREE.Group();
+      const link1Pivot = new THREE.Group();
+      link1Pivot.position.set(0, 0.06, 0);
+      root.add(link1Pivot);
+
+      const link1Geo = new THREE.BoxGeometry(1, 0.024, 0.028);
+      const link1Mesh = new THREE.Mesh(link1Geo, m1);
+      link1Pivot.add(link1Mesh);
+      if (!ghost) {
+        const wire1 = new THREE.LineSegments(
+          new THREE.EdgesGeometry(link1Geo),
+          new THREE.LineBasicMaterial({ color: 0x7ef9e2, transparent: true, opacity: 0.6 }),
+        );
+        link1Mesh.add(wire1);
+      }
+
+      const j0 = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.034, 28), mj);
+      link1Pivot.add(j0);
+
+      const elbowPivot = new THREE.Group();
+      elbowPivot.position.set(0.20, 0.036, 0);
+      link1Pivot.add(elbowPivot);
+
+      const link2Geo = new THREE.BoxGeometry(1, 0.024, 0.028);
+      const link2Mesh = new THREE.Mesh(link2Geo, m2);
+      elbowPivot.add(link2Mesh);
+      if (!ghost) {
+        const wire2 = new THREE.LineSegments(
+          new THREE.EdgesGeometry(link2Geo),
+          new THREE.LineBasicMaterial({ color: 0xffbe94, transparent: true, opacity: 0.65 }),
+        );
+        link2Mesh.add(wire2);
+      }
+
+      const j1 = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.034, 28), mj);
+      elbowPivot.add(j1);
+
+      const tipGroup = new THREE.Group();
+      elbowPivot.add(tipGroup);
+      if (!ghost) {
+        const tipCap = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.03, 24), mj);
+        const pin = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.0045, 0.0045, 0.072, 16),
+          new THREE.MeshStandardMaterial({ color: 0xff6a1a, emissive: 0xff6a1a, emissiveIntensity: 0.5 }),
+        );
+        pin.position.y = -0.042;
+        tipGroup.add(tipCap, pin);
+      }
+
+      function applyLengths(l1Cm, l2Cm) {
+        const l1 = l1Cm * CM;
+        const l2 = l2Cm * CM;
+        link1Mesh.scale.set(l1, 1, 1);
+        link1Mesh.position.x = l1 / 2;
+        elbowPivot.position.x = l1;
+        link2Mesh.scale.set(l2, 1, 1);
+        link2Mesh.position.x = l2 / 2;
+        tipGroup.position.x = l2;
+      }
+      applyLengths(L1, L2);
+
+      return { root, link1Pivot, elbowPivot, applyLengths };
+    }
+
+    const solidArm = createArticulatedArm(false);
+    const ghostArm = createArticulatedArm(true);
+    workspaceRoot.add(solidArm.root, ghostArm.root);
+
+    // Nodo manipulable estilo Stark (esfera interactiva + anillo halo + proyección al tablero)
+    const handleGroup = new THREE.Group();
+    const handleSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.022, 24, 24),
+      new THREE.MeshStandardMaterial({
+        color: 0xffc83d,
+        emissive: 0xff9f1a,
+        emissiveIntensity: 0.7,
+        transparent: true,
+        opacity: 0.88,
+      }),
+    );
+    const handleRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.034, 0.0022, 12, 48),
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.85 }),
+    );
+    handleRing.rotation.x = Math.PI / 2;
+    handleGroup.add(handleSphere, handleRing);
+    workspaceRoot.add(handleGroup);
+
+    const floorTarget = new THREE.Mesh(
+      new THREE.RingGeometry(0.014, 0.024, 36),
+      new THREE.MeshBasicMaterial({ color: 0xffcc1a, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }),
+    );
+    floorTarget.rotation.x = -Math.PI / 2;
+    floorTarget.position.y = 0.016;
+    workspaceRoot.add(floorTarget);
+
+    // Estela holográfica 3D de la punta
+    const MAX_TRAIL = 240;
+    const trailPositions = new Float32Array(MAX_TRAIL * 3);
+    const trailGeo = new THREE.BufferGeometry();
+    trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
+    trailGeo.setDrawRange(0, 0);
+    const trailLine = new THREE.Line(
+      trailGeo,
+      new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.85 }),
+    );
+    workspaceRoot.add(trailLine);
+    let trailCount = 0;
+
+    function pushTrailPoint(xCm, yCm) {
+      if (!showTrail) return;
+      const vx = xCm * CM, vy = 0.096, vz = -yCm * CM;
+      if (trailCount > 0) {
+        const lastIdx = (trailCount - 1) * 3;
+        if (Math.hypot(trailPositions[lastIdx] - vx, trailPositions[lastIdx + 2] - vz) < 0.004) return;
+      }
+      if (trailCount < MAX_TRAIL) {
+        trailPositions[trailCount * 3] = vx;
+        trailPositions[trailCount * 3 + 1] = vy;
+        trailPositions[trailCount * 3 + 2] = vz;
+        trailCount++;
+      } else {
+        trailPositions.copyWithin(0, 3);
+        const idx = (MAX_TRAIL - 1) * 3;
+        trailPositions[idx] = vx;
+        trailPositions[idx + 1] = vy;
+        trailPositions[idx + 2] = vz;
+      }
+      trailGeo.attributes.position.needsUpdate = true;
+      trailGeo.setDrawRange(0, trailCount);
+    }
+
+    function clearTrail() {
+      trailCount = 0;
+      trailGeo.setDrawRange(0, 0);
+    }
+
+    // --- Raycasting y arrastre directo en 3D ---
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    const workPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.096);
+    const hitPoint = new THREE.Vector3();
+
+    function updatePointer(ev) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    }
+
+    function moveTargetFromRay() {
+      raycaster.setFromCamera(pointer, camera);
+      if (raycaster.ray.intersectPlane(workPlane, hitPoint)) {
+        targetX = Math.max(-45, Math.min(55, hitPoint.x / CM));
+        targetY = Math.max(-45, Math.min(45, -hitPoint.z / CM));
+        pushTrailPoint(targetX, targetY);
+      }
+    }
+
+    renderer.domElement.addEventListener('pointerdown', (ev) => {
+      updatePointer(ev);
+      raycaster.setFromCamera(pointer, camera);
+      const hitsHandle = raycaster.intersectObject(handleSphere, false).length > 0;
+      const hitsBoard = raycaster.intersectObject(board, false).length > 0;
+      if (hitsHandle || (hitsBoard && ev.button === 0 && !ev.shiftKey && !ev.altKey)) {
+        isDragging = true;
+        controls.enabled = false;
+        renderer.domElement.setPointerCapture(ev.pointerId);
+        moveTargetFromRay();
+      }
+    });
+
+    renderer.domElement.addEventListener('pointermove', (ev) => {
+      updatePointer(ev);
+      if (isDragging) {
+        moveTargetFromRay();
+      } else {
+        raycaster.setFromCamera(pointer, camera);
+        const hovering = raycaster.intersectObject(handleSphere, false).length > 0;
+        renderer.domElement.style.cursor = hovering ? 'grab' : 'default';
+      }
+    });
+
+    function endDrag(ev) {
+      if (!isDragging) return;
+      isDragging = false;
+      controls.enabled = true;
+      try { renderer.domElement.releasePointerCapture(ev.pointerId); } catch {}
+    }
+    renderer.domElement.addEventListener('pointerup', endDrag);
+    renderer.domElement.addEventListener('pointercancel', endDrag);
+
+    // --- UI y telemetría ---
+    const mX = document.getElementById('m-x');
+    const mY = document.getElementById('m-y');
+    const mR = document.getElementById('m-r');
+    const mA = document.getElementById('m-a');
+    const mB = document.getElementById('m-b');
+    const mRange = document.getElementById('m-range');
+    const statusBar = document.getElementById('status-bar');
+    const btnFlip = document.getElementById('btn-flip');
+    const btnGhost = document.getElementById('btn-ghost');
+    const btnTrail = document.getElementById('btn-trail');
+    const btnTheme = document.getElementById('btn-theme');
+    const sL1 = document.getElementById('s-l1');
+    const sL2 = document.getElementById('s-l2');
+    const vL1 = document.getElementById('v-l1');
+    const vL2 = document.getElementById('v-l2');
+
+    btnFlip.onclick = () => { useElbowUp = !useElbowUp; };
+    btnGhost.onclick = () => {
+      showGhost = !showGhost;
+      btnGhost.setAttribute('aria-pressed', String(showGhost));
+      btnGhost.textContent = showGhost ? 'Fantasma: ON' : 'Fantasma: OFF';
+    };
+    btnTrail.onclick = () => {
+      showTrail = !showTrail;
+      trailLine.visible = showTrail;
+      btnTrail.setAttribute('aria-pressed', String(showTrail));
+      btnTrail.textContent = showTrail ? 'Estela 3D: ON' : 'Estela 3D: OFF';
+    };
+    document.getElementById('btn-clear-trail').onclick = clearTrail;
+    document.getElementById('btn-top').onclick = () => {
+      camera.position.set(0.18, 0.88, -0.099);
+      controls.target.set(0.18, 0.02, -0.10);
+      controls.update();
+    };
+    document.getElementById('btn-3d').onclick = () => {
+      camera.position.set(0.32, 0.56, 0.44);
+      controls.target.set(0.16, 0.05, -0.10);
+      controls.update();
+    };
+    btnTheme.onclick = () => {
+      isLight = !isLight;
+      document.body.classList.toggle('light', isLight);
+      scene.background = new THREE.Color(isLight ? 0xeef3f6 : 0x040b14);
+      boardMat.color.setHex(isLight ? 0x16314a : 0x071525);
+      btnTheme.textContent = isLight ? 'Tema holograma' : 'Tema claro';
+    };
+    function applyLinkSliders() {
+      L1 = Number(sL1.value);
+      L2 = Number(sL2.value);
+      vL1.textContent = L1 + ' cm';
+      vL2.textContent = L2 + ' cm';
+      solidArm.applyLengths(L1, L2);
+      ghostArm.applyLengths(L1, L2);
+      updateRings();
+    }
+    sL1.oninput = applyLinkSliders;
+    sL2.oninput = applyLinkSliders;
+    document.getElementById('btn-reset-len').onclick = () => {
+      sL1.value = 20;
+      sL2.value = 20;
+      applyLinkSliders();
+    };
+
+    // --- Bucle de animación a 60 fps ---
+    let curA = 0, curB = Math.PI / 2;
+    let curGA = Math.PI / 2, curGB = -Math.PI / 2;
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const smooth = 1 - Math.exp(-16 * dt);
+
+      const ik = solveIKGeneral(targetX, targetY, L1, L2);
+      const active = (ik.status === 'two' && useElbowUp) ? ik.sol2 : ik.sol1;
+      const alt = (ik.status === 'two') ? (useElbowUp ? ik.sol1 : ik.sol2) : null;
+
+      curA = lerpAngleRad(curA, (active.a * Math.PI) / 180, smooth);
+      curB = lerpAngleRad(curB, (active.b * Math.PI) / 180, smooth);
+      solidArm.link1Pivot.rotation.y = curA;
+      solidArm.elbowPivot.rotation.y = curB;
+
+      ghostArm.root.visible = Boolean(showGhost && alt);
+      if (alt) {
+        curGA = lerpAngleRad(curGA, (alt.a * Math.PI) / 180, smooth);
+        curGB = lerpAngleRad(curGB, (alt.b * Math.PI) / 180, smooth);
+        ghostArm.link1Pivot.rotation.y = curGA;
+        ghostArm.elbowPivot.rotation.y = curGB;
+      }
+
+      handleGroup.position.set(targetX * CM, 0.096, -targetY * CM);
+      handleRing.rotation.z += dt * 1.4;
+      floorTarget.position.set(targetX * CM, 0.016, -targetY * CM);
+
+      // Color reactivo del anillo exterior según alcance
+      const outOfBounds = ik.status === 'out-max' || ik.status === 'out-min';
+      outerRing.material.color.setHex(outOfBounds ? 0xfbbf24 : 0x22d3ee);
+
+      // Telemetría
+      mX.textContent = targetX.toFixed(1);
+      mY.textContent = targetY.toFixed(1);
+      mR.textContent = ik.r.toFixed(1);
+      mA.textContent = active.a.toFixed(1) + '°';
+      mB.textContent = active.b.toFixed(1) + '°';
+      mRange.textContent = Math.round(ik.rMin) + '–' + Math.round(ik.rMax);
+
+      if (ik.status === 'two') {
+        statusBar.className = 'status-bar ok';
+        statusBar.textContent = '2 SOLUCIONES · ' + (useElbowUp ? 'CODO ARRIBA' : 'CODO ABAJO');
+      } else if (ik.status === 'singular-max') {
+        statusBar.className = 'status-bar warn';
+        statusBar.textContent = 'SINGULARIDAD · EXTENDIDO (r = ' + ik.rMax + ' cm)';
+      } else if (ik.status === 'singular-min') {
+        statusBar.className = 'status-bar warn';
+        statusBar.textContent = 'SINGULARIDAD · PLEGADO (r = ' + ik.rMin + ' cm)';
+      } else if (ik.status === 'out-min') {
+        statusBar.className = 'status-bar warn';
+        statusBar.textContent = 'ZONA MUERTA INTERIOR · r < ' + ik.rMin + ' cm';
+      } else {
+        statusBar.className = 'status-bar warn';
+        statusBar.textContent = 'FUERA DE ALCANCE · r > ' + ik.rMax + ' cm';
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    updateRings();
+    animate();
+  </script>
+  <script>
+    window.addEventListener('error', (e) => {
+      if (String(e.message || '').includes('three')) {
+        document.getElementById('error-box').style.display = 'flex';
+      }
+    });
+  </script>
+</body>
+</html>

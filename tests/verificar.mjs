@@ -146,3 +146,30 @@ for (const [txt, expectedSize] of [
   }
 }
 console.log('[PASS] 5. generateQrMatrix() validado en Versiones 1..6');
+
+// 6. Validar holo.html: cinemática inversa general (L1 != L2, zona muerta interior y round-trip)
+const holoHtml = fs.readFileSync(path.join(root, 'CABE_2R_UNC/web/holo.html'), 'utf8');
+const holoStart = holoHtml.indexOf('function normDeg');
+const holoEnd = holoHtml.indexOf('function lerpAngleRad');
+if (holoStart === -1 || holoEnd === -1) throw new Error('No se encontró solveIKGeneral en holo.html');
+const solveIKGeneral = new Function(
+  holoHtml.slice(holoStart, holoEnd) + '\nreturn solveIKGeneral;',
+)();
+
+// Caso L1 = 25, L2 = 15 -> R_min = 10, R_max = 40
+const fkGen = (a, b, l1, l2) => {
+  const ar = (a * Math.PI) / 180;
+  const abr = ((a + b) * Math.PI) / 180;
+  return { x: l1 * Math.cos(ar) + l2 * Math.cos(abr), y: l1 * Math.sin(ar) + l2 * Math.sin(abr) };
+};
+const gTwo = solveIKGeneral(20, 15, 25, 15);
+if (gTwo.status !== 'two') throw new Error(`Esperadas 2 soluciones en holo.html: ${JSON.stringify(gTwo)}`);
+for (const sol of [gTwo.sol1, gTwo.sol2]) {
+  const pt = fkGen(sol.a, sol.b, 25, 15);
+  if (Math.hypot(pt.x - 20, pt.y - 15) > 1e-6) throw new Error('Round-trip IK general falló en holo.html');
+}
+if (solveIKGeneral(5, 0, 25, 15).status !== 'out-min') throw new Error('Esperada zona muerta out-min en r=5 < 10');
+if (solveIKGeneral(45, 0, 25, 15).status !== 'out-max') throw new Error('Esperada out-max en r=45 > 40');
+if (solveIKGeneral(40, 0, 25, 15).status !== 'singular-max') throw new Error('Esperada singular-max en r=40');
+if (solveIKGeneral(10, 0, 25, 15).status !== 'singular-min') throw new Error('Esperada singular-min en r=10');
+console.log('[PASS] 6. holo.html solveIKGeneral() validado (L1≠L2, zona muerta, singularidades y round-trip)');
