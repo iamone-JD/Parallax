@@ -8,11 +8,12 @@ Documento vivo que resume qué hace el proyecto, su arquitectura, stack tecnoló
 
 **Parallax** es un laboratorio educativo web en 3D y Realidad Aumentada (RA) orientado a la enseñanza de robótica plana (brazo 2R de 2 grados de libertad), nacido como piloto independiente propuesto para la UNC.
 
-### Capacidades implementadas (v1.3 — Etapas 1 a 3 + Fases A, B y C Holográficas)
-- **Práctica 01 · Reto (Cinemática directa):** selector de posturas `A (0°/90°)`, `B (90°/−90°)`, `C (0°/0°)` y comparación simultánea `A+B` (postura B translúcida con `alphaMode: "BLEND"`), seguimiento de progreso (`0/2 → 2/2`) y leyenda de colores.
+### Capacidades implementadas (v1.4 — Etapas 1 a 3 + Fases A–D)
+- **Práctica 01 · Reto (Cinemática directa):** selector de posturas `A (0°/90°)`, `B (90°/−90°)`, `C (0°/0°)` y comparación simultánea `A+B` (postura B translúcida con `alphaMode: "BLEND"`), seguimiento de progreso (`0/2 → 2/2`) con botón de reinicio, **mini-evaluación de cierre** conectada automáticamente al campo `explica_codo` del registro CSV y leyenda de colores.
 - **Práctica 02 · Ángulos (Espacio de trabajo):** sliders continuos de `a` y `b`, diagrama 2D SVG en tiempo real con alcance máximo $R = 40\text{ cm}$ y generación dinámica de `.glb` en el navegador (`Blob` URL).
 - **Práctica 03 · Cinemática inversa:** selección interactiva de cualquier objetivo `(x, y)` tocando el tablero 2D o con sliders; cálculo analítico de 2 soluciones (codo abajo / codo arriba), comparación dual 3D con objetivo móvil, detección de singularidades (`r = 40 cm`, `r = 0 cm`) y puntos fuera de alcance.
-- **Modo Holograma 3D, WebXR y Control por Manos (`web/holo.html` — Fases A, B y C):** escena articulada en **Three.js 0.170.0** a 60–90 fps con post-procesado neón (`UnrealBloomPass`), arrastre directo en 3D (raycasting), cinemática inversa general con $L_1, L_2 \in [10, 30]\text{ cm}$ (anillo $R_{\max}$ y zona muerta interior $R_{\min}$), brazo fantasma sincronizado, estela 3D, sesión **WebXR `immersive-ar`** con `hit-test` y **Hand Tracking `XRHand`** (gafas MR/RA), y **control por manos en el aire mediante cámara web** (**MediaPipe Hand Landmarker 0.10.14** 100% local en el navegador con vista PIP espejo y pellizco con histéresis).
+- **Modo Holograma 3D, WebXR y Control por Manos (`web/holo.html` — Fases A–D):** escena articulada en **Three.js 0.170.0** a 60–90 fps con post-procesado neón (`UnrealBloomPass`), HUD colapsable, **arcos luminosos 3D de $\theta_1$ y $\theta_2$**, arrastre directo en 3D, **trayectorias automáticas** (`Círculo`, `Cuadrado`, `Línea`, `∞ Infinito`) adaptadas a $L_1, L_2 \in [10, 30]\text{ cm}$, brazo fantasma sincronizado, estela 3D, sesión **WebXR `immersive-ar`** con `hit-test` y **Hand Tracking `XRHand`**, y **control por manos con cámara** (**MediaPipe Hand Landmarker 0.10.14** local) con cursor holográfico de mano abierta, pellizco con histéresis y gesto **✌️** para invertir el codo.
+- **PWA ligera (iOS / Android):** icono vectorial `favicon.svg`, `manifest.webmanifest` y metadatos `apple-mobile-web-app-capable` para instalar en pantalla de inicio a pantalla completa.
 - **Realidad Aumentada móvil:** soporte para WebXR (con barra HUD flotante dentro de cámara en Android Chrome para alternar `A`, `B`, `C` y `A+B` sin perder el anclaje), Scene Viewer (Android) y Quick Look (iOS Safari).
 - **Herramientas de aula:** panel de registro del piloto con cronómetro, persistencia en `localStorage` y exportación RFC 4180 a `registro.csv`; generador de códigos QR ISO/IEC 18004 (Versiones 1–6) 100% offline en SVG apuntando por defecto a `https://iamone-jd.github.io/Parallax/`.
 - **Respaldo 100% offline:** archivo único `Respaldo_3D.html` que funciona con doble clic sin servidor ni Internet.
@@ -69,8 +70,10 @@ flowchart LR
     ├── registro.csv                 # Esquema oficial de medición del piloto
     ├── LEEME.txt                    # Instrucciones rápidas de aula
     └── web/                         # Carpeta pública desplegada en HTTPS
-        ├── index.html               # Prácticas 01, 02 y 03 + CSV + QR
-        ├── holo.html                # Laboratorio Holográfico 3D manipulable (Three.js)
+        ├── index.html               # Prácticas 01, 02 y 03 + mini-evaluación + CSV + QR
+        ├── holo.html                # Laboratorio Holográfico 3D/WebXR/Manos/Trayectorias
+        ├── favicon.svg              # Icono vectorial PWA
+        ├── manifest.webmanifest     # Manifiesto PWA (instalable en iOS/Android)
         ├── view.js                  # @google/model-viewer empaquetado
         ├── A.glb, B.glb, C.glb, AB.glb
         ├── _headers                 # Cabeceras MIME para Cloudflare Pages
@@ -90,4 +93,4 @@ flowchart LR
 | **Fase A (Holograma 3D)** | Completada | Laboratorio holográfico manipulable en vivo a 60 fps (`web/holo.html` con Three.js): arrastre directo de la punta en 3D, IK general ($L_1, L_2$ configurables + zona muerta interior), brazo fantasma sincronizado, estela 3D, HUD estilo Stark y raíz espacial en metros lista para WebXR. |
 | **Fase B (WebXR + Hand Tracking)** | Completada | Sesión `immersive-ar` en `holo.html` con passthrough transparente, retícula `hit-test` para anclar sobre mesa, DOM Overlay y detección de manos `XRHand` (*pinch-to-grab* en gafas MR/RA). |
 | **Fase C (Gestos con webcam + Bloom)** | Completada | Control por manos en el aire sin gafas usando MediaPipe Hand Landmarker 100% local (vista PIP espejo, 21 puntos, pellizco con histéresis) + efecto neón `UnrealBloomPass` conmutable en `holo.html`. |
-| **Fase D (Trayectorias y evaluación)** | Propuesta | Trayectorias automáticas (círculo/cuadrado/línea) y cuestionario guiado conectado a `registro.csv`. |
+| **Fase D (Pulido Stark + Trayectorias + PWA)** | Completada | HUD colapsable, arcos luminosos 3D de $\theta_1$/$\theta_2$, trayectorias automáticas (`Círculo`, `Cuadrado`, `Línea`, `∞`), cursor de mano abierta + gesto ✌️ para invertir codo, mini-evaluación conectada a `registro.csv` y soporte PWA (`favicon.svg` + `manifest.webmanifest`). |

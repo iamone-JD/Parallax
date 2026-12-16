@@ -4,6 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="Parallax · Laboratorio interactivo de cinemática directa e inversa en 3D y realidad aumentada para un brazo robótico plano de dos eslabones.">
+  <meta name="theme-color" content="#102a40">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Parallax">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
   <title>Parallax • Laboratorio 2R</title>
   <script type="module" >/**
  * @license
@@ -1360,12 +1366,47 @@ var PC=function(t,e,i,n){for(var r,s=arguments.length,a=s<3?e:null===n?n=Object.
       border-radius: 10px;
       padding: 9px 12px;
       margin: 12px 0 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
     }
     #progress.done {
       background: #e3f5ed;
       color: #0d684c;
       font-weight: 600;
     }
+    #btn-reset-reto {
+      font-size: 12px;
+      padding: 4px 8px;
+      border-radius: 8px;
+    }
+    .quiz-box {
+      background: #fff;
+      border: 1px solid #9ad8c1;
+      border-radius: 14px;
+      padding: 12px 14px;
+      margin-top: 12px;
+      font-size: 13.5px;
+    }
+    .quiz-box p { margin: 4px 0 8px; }
+    .quiz-opts {
+      display: grid;
+      gap: 6px;
+    }
+    .quiz-opts button {
+      text-align: left;
+      font-size: 13px;
+      padding: 8px 10px;
+    }
+    .quiz-feedback {
+      margin: 8px 0 0;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .quiz-feedback.ok { color: #0d684c; }
+    .quiz-feedback.warn { color: #8a5300; }
     .card {
       background: #fff;
       border: 1px solid #d5e0e5;
@@ -1583,7 +1624,21 @@ var PC=function(t,e,i,n){for(var r,s=arguments.length,a=s<3?e:null===n?n=Object.
           <button type="button"><b>A+B</b>Comparar</button>
         </nav>
 
-        <div id="progress" aria-live="polite"></div>
+        <div id="progress" aria-live="polite">
+          <span id="progress-text"></span>
+          <button type="button" id="btn-reset-reto" hidden>Reiniciar</button>
+        </div>
+
+        <div id="quiz-box" class="quiz-box" hidden aria-live="polite">
+          <small>Cierre del reto · Autoevaluación</small>
+          <p><b>¿Por qué A (0°/90°) y B (90°/−90°) llegan al mismo punto (20, 20) cm?</b></p>
+          <div class="quiz-opts">
+            <button type="button" data-q="si">Porque cambian la posición del codo: en A queda en (20, 0) y en B en (0, 20) cm.</button>
+            <button type="button" data-q="parcial">Porque ambos eslabones miden 20 cm y suman 40 cm.</button>
+            <button type="button" data-q="no">Porque la suma de ángulos a + b siempre es 90°.</button>
+          </div>
+          <p id="quiz-feedback" class="quiz-feedback"></p>
+        </div>
       </div>
 
       <!-- Práctica 02: Exploración de ángulos y espacio de trabajo -->
@@ -1754,6 +1809,11 @@ var PC=function(t,e,i,n){for(var r,s=arguments.length,a=s<3?e:null===n?n=Object.
     const info = document.getElementById('info');
     const result = document.getElementById('result');
     const progress = document.getElementById('progress');
+    const progressText = document.getElementById('progress-text');
+    const btnResetReto = document.getElementById('btn-reset-reto');
+    const quizBox = document.getElementById('quiz-box');
+    const quizBtns = document.querySelectorAll('.quiz-opts button');
+    const quizFeedback = document.getElementById('quiz-feedback');
 
     const tabs = {
       reto: [document.getElementById('tab-reto'), document.getElementById('panel-reto')],
@@ -1880,17 +1940,49 @@ var PC=function(t,e,i,n){for(var r,s=arguments.length,a=s<3?e:null===n?n=Object.
 
     function updateProgress() {
       const count = found.size;
+      btnResetReto.hidden = count === 0;
       if (count === 0) {
         progress.className = '';
-        progress.textContent = 'Reto: 0 / 2 posturas encontradas. Prueba A, B y C.';
+        progressText.textContent = 'Reto: 0 / 2 posturas encontradas. Prueba A, B y C.';
+        quizBox.hidden = true;
       } else if (count === 1) {
         progress.className = '';
-        progress.textContent = 'Reto: 1 / 2 posturas encontradas. ¡Bien! Busca la segunda postura.';
+        progressText.textContent = 'Reto: 1 / 2 posturas encontradas. ¡Bien! Busca la segunda postura.';
+        quizBox.hidden = true;
       } else {
         progress.className = 'done';
-        progress.textContent = 'Reto: 2 / 2 ¡Completado! Pulsa A+B para comparar ambos codos a la vez.';
+        progressText.textContent = 'Reto: 2 / 2 ¡Completado! Pulsa A+B para comparar ambos codos.';
+        quizBox.hidden = false;
       }
     }
+
+    btnResetReto.onclick = () => {
+      found.clear();
+      btns.forEach((b) => b.removeAttribute('data-found'));
+      quizBtns.forEach((b) => b.setAttribute('aria-pressed', 'false'));
+      quizFeedback.textContent = '';
+      quizFeedback.className = 'quiz-feedback';
+      choose(2);
+    };
+
+    quizBtns.forEach((b) => {
+      b.onclick = () => {
+        const ans = b.dataset.q;
+        quizBtns.forEach((btn) => btn.setAttribute('aria-pressed', String(btn === b)));
+        const selCodo = document.getElementById('f-codo');
+        if (selCodo) selCodo.value = ans;
+        if (ans === 'si') {
+          quizFeedback.className = 'quiz-feedback ok';
+          quizFeedback.textContent = '¡Exacto! Son dos soluciones de cinemática inversa (codo abajo / codo arriba). Registrado en el piloto.';
+        } else if (ans === 'parcial') {
+          quizFeedback.className = 'quiz-feedback warn';
+          quizFeedback.textContent = 'Casi: la clave es que el codo puede doblarse hacia un lado u otro. Compáralo con el botón A+B.';
+        } else {
+          quizFeedback.className = 'quiz-feedback warn';
+          quizFeedback.textContent = 'Revisa B: 90° + (−90°) = 0°. Usa A+B para observar dónde queda el codo en cada postura.';
+        }
+      };
+    });
 
     function syncPresetButtons(idx) {
       btns.forEach((b, j) => b.setAttribute('aria-pressed', String(idx === j)));

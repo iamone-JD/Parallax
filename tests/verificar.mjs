@@ -184,7 +184,61 @@ for (const token of [
   'HandLandmarker',
   'getUserMedia',
   'stopCamControl',
+  'btn-toggle-hud',
+  'camCursorRing',
+  'createAngleArc',
+  'sampleTrajectory',
+  'isPeaceGesture',
 ]) {
-  if (!holoHtml.includes(token)) throw new Error(`Falta integración Fase B/C (${token}) en holo.html`);
+  if (!holoHtml.includes(token)) throw new Error(`Falta integración Fase B/C/D (${token}) en holo.html`);
 }
-console.log('[PASS] 6. holo.html solveIKGeneral() + WebXR/XRHand + MediaPipe + Bloom validados');
+console.log('[PASS] 6. holo.html solveIKGeneral() + WebXR/XRHand + MediaPipe + Bloom + Fase D validados');
+
+// 7. Validar trayectorias automáticas y gesto ✌️ de holo.html
+const trajStart = holoHtml.indexOf('function sampleTrajectory');
+const trajEnd = holoHtml.indexOf('// --- Estado de la escena ---');
+if (trajStart === -1 || trajEnd === -1) throw new Error('No se encontraron sampleTrajectory/isPeaceGesture');
+const { sampleTrajectory, isPeaceGesture } = new Function(
+  holoHtml.slice(trajStart, trajEnd) + '\nreturn { sampleTrajectory, isPeaceGesture };',
+)();
+
+for (const [l1, l2] of [[20, 20], [25, 15], [14, 24]]) {
+  const rMin = Math.abs(l1 - l2);
+  const rMax = l1 + l2;
+  for (const kind of ['circle', 'square', 'line', 'infinity']) {
+    for (let i = 0; i <= 20; i++) {
+      const pt = sampleTrajectory(kind, i / 20, l1, l2);
+      const r = Math.hypot(pt.x, pt.y);
+      if (r < rMin || r > rMax) {
+        throw new Error(`Trayectoria ${kind} salió del anillo [${rMin}, ${rMax}] en (${l1},${l2}): r=${r}`);
+      }
+    }
+  }
+}
+
+const peaceLm = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5 }));
+peaceLm[6] = { x: 0.45, y: 0.5 }; peaceLm[8] = { x: 0.42, y: 0.3 };
+peaceLm[10] = { x: 0.55, y: 0.5 }; peaceLm[12] = { x: 0.58, y: 0.3 };
+peaceLm[14] = { x: 0.60, y: 0.5 }; peaceLm[16] = { x: 0.60, y: 0.65 };
+peaceLm[18] = { x: 0.65, y: 0.5 }; peaceLm[20] = { x: 0.65, y: 0.65 };
+if (!isPeaceGesture(peaceLm)) throw new Error('isPeaceGesture() debería detectar gesto ✌️');
+peaceLm[16].y = 0.3; // anular levantado -> ya no es ✌️
+if (isPeaceGesture(peaceLm)) throw new Error('isPeaceGesture() dio falso positivo con anular levantado');
+console.log('[PASS] 7. Trayectorias (4 figuras × 3 geometrías) y detector ✌️ validados');
+
+// 8. Validar PWA (favicon.svg, manifest.webmanifest) y mini-evaluación en index.html
+const faviconSvg = fs.readFileSync(path.join(root, 'CABE_2R_UNC/web/favicon.svg'), 'utf8');
+if (!faviconSvg.includes('<svg')) throw new Error('favicon.svg inválido');
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'CABE_2R_UNC/web/manifest.webmanifest'), 'utf8'));
+if (!manifest.name || !manifest.start_url || !Array.isArray(manifest.icons) || manifest.icons.length === 0) {
+  throw new Error('manifest.webmanifest incompleto');
+}
+for (const page of [html, holoHtml]) {
+  if (!page.includes('manifest.webmanifest') || !page.includes('favicon.svg')) {
+    throw new Error('Faltan referencias PWA en HTML');
+  }
+}
+if (!html.includes('id="quiz-box"') || !html.includes('id="btn-reset-reto"')) {
+  throw new Error('Faltan elementos de mini-evaluación/reinicio en index.html');
+}
+console.log('[PASS] 8. PWA (favicon + manifest) y mini-evaluación de cierre validados');

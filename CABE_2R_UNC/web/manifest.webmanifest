@@ -1,0 +1,19 @@
+{
+  "name": "Parallax · Laboratorio 2R",
+  "short_name": "Parallax",
+  "description": "Laboratorio interactivo de cinemática directa e inversa 2R en 3D, Realidad Aumentada y modo holográfico.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#040b14",
+  "theme_color": "#102a40",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

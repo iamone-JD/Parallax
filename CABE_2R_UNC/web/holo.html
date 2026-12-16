@@ -4,6 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
   <meta name="description" content="Parallax Holo-2R · Laboratorio holográfico 3D manipulable en tiempo real con cinemática inversa y estética Stark.">
+  <meta name="theme-color" content="#040b14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Parallax">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
   <title>Parallax • Laboratorio Holográfico 2R</title>
   <script type="importmap">
   {
@@ -80,6 +86,31 @@
       font-size: 16px;
       letter-spacing: 0.6px;
       text-transform: uppercase;
+    }
+    .hud-top-actions {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .hud-toggle {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 8px 12px;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      backdrop-filter: blur(10px);
+    }
+    body.hud-collapsed .hud-panel { display: none; }
+    .traj-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+      margin-bottom: 11px;
     }
     .xr-cta {
       width: 100%;
@@ -298,9 +329,12 @@
   <div class="hud-top">
     <div class="brand-pill">
       <b>Parallax // Holo-2R</b>
-      <span class="tag" id="phase-tag">Fase C · Manos + WebXR</span>
+      <span class="tag" id="phase-tag">Fase D · Stark + Trayectorias</span>
     </div>
-    <a class="back-link" href="index.html">← Prácticas 01–03</a>
+    <div class="hud-top-actions">
+      <button type="button" class="hud-toggle" id="btn-toggle-hud" aria-expanded="true">Ocultar panel</button>
+      <a class="back-link" href="index.html">← Prácticas 01–03</a>
+    </div>
   </div>
 
   <aside class="hud-panel" aria-label="Panel de telemetría y control holográfico">
@@ -329,6 +363,15 @@
       <button type="button" id="btn-top">Vista superior</button>
       <button type="button" id="btn-3d">Vista 3D</button>
       <button type="button" id="btn-reset-len" style="grid-column:span 2">Reset longitudes 20 / 20 cm</button>
+    </div>
+
+    <p class="hud-title">Trayectorias automáticas</p>
+    <div class="traj-grid" aria-label="Trayectorias automáticas del efector">
+      <button type="button" data-traj="circle" aria-pressed="false">◯ Círculo</button>
+      <button type="button" data-traj="square" aria-pressed="false">▢ Cuadrado</button>
+      <button type="button" data-traj="line" aria-pressed="false">╱ Línea</button>
+      <button type="button" data-traj="infinity" aria-pressed="false">∞ Infinito</button>
+      <button type="button" id="btn-traj-stop" style="grid-column:span 2">Detener trayectoria</button>
     </div>
 
     <p class="hud-title">Geometría maleable</p>
@@ -360,7 +403,7 @@
   </div>
 
   <div class="hint-bottom">
-    <b>Arrastra el nodo naranja</b> o activa <b>Control por cámara</b> y haz pellizco (pulgar + índice) en el aire para mover el brazo.
+    <b>Arrastra el nodo naranja</b> o activa <b>Control por cámara</b>: pellizca (pulgar + índice) para mover, haz <b>✌️</b> para invertir el codo.
   </div>
 
   <div id="error-box">
@@ -462,6 +505,51 @@
     function lerpAngleRad(cur, target, alpha) {
       let diff = ((target - cur + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
       return cur + diff * alpha;
+    }
+
+    // Trayectorias paramétricas adaptadas automáticamente al anillo [R_min, R_max]
+    function sampleTrajectory(kind, t, l1, l2) {
+      const rMax = l1 + l2;
+      const rMin = Math.abs(l1 - l2);
+      const span = Math.max(2, rMax - rMin);
+      const rMid = Math.max(rMin + span * 0.28, Math.min(rMax - span * 0.28, (rMin + rMax) * 0.56));
+      const cx = rMid * 0.78;
+      const cy = rMid * 0.45;
+      const maxAmp = Math.min(rMid - rMin - 1.0, rMax - rMid - 1.0);
+      const amp = Math.max(1.5, Math.min(7.5, maxAmp * 0.85));
+      const u = ((t % 1) + 1) % 1;
+      const w = u * Math.PI * 2;
+
+      if (kind === 'circle') {
+        return { x: cx + amp * Math.cos(w), y: cy + amp * Math.sin(w) };
+      }
+      if (kind === 'square') {
+        const s = amp * 0.82;
+        const p = u * 4;
+        if (p < 1) return { x: cx - s + 2 * s * p, y: cy - s };
+        if (p < 2) return { x: cx + s, y: cy - s + 2 * s * (p - 1) };
+        if (p < 3) return { x: cx + s - 2 * s * (p - 2), y: cy + s };
+        return { x: cx - s, y: cy + s - 2 * s * (p - 3) };
+      }
+      if (kind === 'line') {
+        const k = Math.sin(w);
+        return { x: cx + amp * 0.9 * k, y: cy + amp * 0.45 * k };
+      }
+      if (kind === 'infinity') {
+        return { x: cx + amp * Math.sin(w), y: cy + amp * 0.85 * Math.sin(w) * Math.cos(w) };
+      }
+      return { x: cx, y: cy };
+    }
+
+    // Detector de gesto ✌️ (índice y medio extendidos, anular y meñique plegados)
+    function isPeaceGesture(lm) {
+      if (!lm || lm.length < 21) return false;
+      const indexUp = lm[8].y < lm[6].y - 0.025;
+      const middleUp = lm[12].y < lm[10].y - 0.025;
+      const ringDown = lm[16].y > lm[14].y;
+      const pinkyDown = lm[20].y > lm[18].y;
+      const spread = Math.hypot(lm[8].x - lm[12].x, lm[8].y - lm[12].y) > 0.045;
+      return indexUp && middleUp && ringDown && pinkyDown && spread;
     }
 
     // --- Estado de la escena ---
@@ -697,6 +785,58 @@
     const ghostArm = createArticulatedArm(true);
     workspaceRoot.add(solidArm.root, ghostArm.root);
 
+    // Arcos luminosos 3D de ángulos θ₁ (base) y θ₂ (codo) sin asignaciones por frame
+    const ARC_STEPS = 32;
+    function createAngleArc(radiusM, colorHex) {
+      const group = new THREE.Group();
+      const refGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(radiusM * 1.18, 0, 0),
+      ]);
+      const refLine = new THREE.Line(
+        refGeo,
+        new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.35 }),
+      );
+      const pts = new Float32Array((ARC_STEPS + 1) * 3);
+      const arcGeo = new THREE.BufferGeometry();
+      arcGeo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+      const arcLine = new THREE.Line(
+        arcGeo,
+        new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.92 }),
+      );
+      group.add(refLine, arcLine);
+
+      function setAngle(rad) {
+        for (let i = 0; i <= ARC_STEPS; i++) {
+          const th = (rad * i) / ARC_STEPS;
+          pts[i * 3] = radiusM * Math.cos(th);
+          pts[i * 3 + 1] = 0;
+          pts[i * 3 + 2] = -radiusM * Math.sin(th);
+        }
+        arcGeo.attributes.position.needsUpdate = true;
+        arcLine.visible = Math.abs(rad) > 0.03;
+      }
+      return { group, setAngle };
+    }
+
+    const arcA = createAngleArc(0.075, 0x0fc7a3);
+    arcA.group.position.set(0, 0.064, 0);
+    workspaceRoot.add(arcA.group);
+
+    const arcB = createAngleArc(0.062, 0xff8c42);
+    arcB.group.position.set(L1 * CM, 0.040, 0);
+    solidArm.link1Pivot.add(arcB.group);
+
+    // Cursor holográfico 3D de mano abierta (antes de pellizcar en modo cámara)
+    const camCursorRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.015, 0.022, 28),
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
+    );
+    camCursorRing.rotation.x = -Math.PI / 2;
+    camCursorRing.position.y = 0.098;
+    camCursorRing.visible = false;
+    workspaceRoot.add(camCursorRing);
+
     // Nodo manipulable estilo Stark (esfera interactiva + anillo halo + proyección al tablero)
     const handleGroup = new THREE.Group();
     const handleSphere = new THREE.Mesh(
@@ -793,6 +933,7 @@
       const hitsHandle = raycaster.intersectObject(handleSphere, false).length > 0;
       const hitsBoard = raycaster.intersectObject(board, false).length > 0;
       if (hitsHandle || (hitsBoard && ev.button === 0 && !ev.shiftKey && !ev.altKey)) {
+        stopTrajectory();
         isDragging = true;
         controls.enabled = false;
         renderer.domElement.setPointerCapture(ev.pointerId);
@@ -833,10 +974,42 @@
     const btnTrail = document.getElementById('btn-trail');
     const btnBloom = document.getElementById('btn-bloom');
     const btnTheme = document.getElementById('btn-theme');
+    const btnToggleHud = document.getElementById('btn-toggle-hud');
+    const trajButtons = document.querySelectorAll('.traj-grid button[data-traj]');
     const sL1 = document.getElementById('s-l1');
     const sL2 = document.getElementById('s-l2');
     const vL1 = document.getElementById('v-l1');
     const vL2 = document.getElementById('v-l2');
+
+    let activeTraj = null;
+    let trajPhase = 0;
+
+    function stopTrajectory() {
+      if (!activeTraj) return;
+      activeTraj = null;
+      trajButtons.forEach((b) => b.setAttribute('aria-pressed', 'false'));
+    }
+
+    trajButtons.forEach((b) => {
+      b.onclick = () => {
+        const kind = b.dataset.traj;
+        if (activeTraj === kind) {
+          stopTrajectory();
+          return;
+        }
+        activeTraj = kind;
+        trajPhase = 0;
+        clearTrail();
+        trajButtons.forEach((btn) => btn.setAttribute('aria-pressed', String(btn === b)));
+      };
+    });
+    document.getElementById('btn-traj-stop').onclick = stopTrajectory;
+
+    btnToggleHud.onclick = () => {
+      const collapsed = document.body.classList.toggle('hud-collapsed');
+      btnToggleHud.setAttribute('aria-expanded', String(!collapsed));
+      btnToggleHud.textContent = collapsed ? 'Mostrar panel' : 'Ocultar panel';
+    };
 
     btnFlip.onclick = () => { useElbowUp = !useElbowUp; };
     btnGhost.onclick = () => {
@@ -880,6 +1053,7 @@
       vL2.textContent = L2 + ' cm';
       solidArm.applyLengths(L1, L2);
       ghostArm.applyLengths(L1, L2);
+      arcB.group.position.x = L1 * CM;
       updateRings();
     }
     sL1.oninput = applyLinkSliders;
@@ -949,6 +1123,7 @@
           const isPinch = dist < 0.028;
           dot.material.color.setHex(isPinch ? 0xff6a1a : 0x22d3ee);
           if (isPinch && workspaceRoot.visible) {
+            stopTrajectory();
             xrLocalPt.copy(xrPinchMid);
             workspaceRoot.worldToLocal(xrLocalPt);
             if (Math.abs(xrLocalPt.y - 0.096) < 0.25) {
@@ -1023,7 +1198,7 @@
           workspaceRoot.visible = true;
           controls.enabled = true;
           btnXr.textContent = '✦ Entrar en RA / Gafas (WebXR)';
-          phaseTag.textContent = 'Fase C · Manos + WebXR';
+          phaseTag.textContent = 'Fase D · Stark + Trayectorias';
         });
 
         renderer.xr.setReferenceSpaceType('local-floor');
@@ -1057,6 +1232,8 @@
     let handLandmarker = null;
     let lastVideoTime = -1;
     let camPinching = false;
+    let peaceFrames = 0;
+    let peaceCooldownUntil = 0;
 
     async function loadHandLandmarker() {
       if (handLandmarker) return handLandmarker;
@@ -1084,12 +1261,14 @@
     function stopCamControl() {
       camActive = false;
       camPinching = false;
+      peaceFrames = 0;
       if (camStream) {
         camStream.getTracks().forEach((t) => t.stop());
         camStream = null;
       }
       camVideo.srcObject = null;
       camPip.classList.remove('active');
+      camCursorRing.visible = false;
       btnCam.setAttribute('aria-pressed', 'false');
       btnCam.textContent = '✋ Control por cámara (Manos)';
       handleSphere.scale.setScalar(1.0);
@@ -1142,8 +1321,10 @@
 
       if (!res.landmarks || res.landmarks.length === 0) {
         camPinching = false;
+        peaceFrames = 0;
         camBar.classList.remove('pinching');
         camState.textContent = 'BUSCANDO MANO';
+        camCursorRing.visible = false;
         handleSphere.scale.setScalar(1.0);
         return;
       }
@@ -1172,21 +1353,42 @@
         camCtx.fill();
       }
 
+      const midX = 1 - (thumb.x + index.x) * 0.5;
+      const midY = 1 - (thumb.y + index.y) * 0.5;
+      const aimX = Math.max(-10, Math.min(48, -10 + midX * 58));
+      const aimY = Math.max(-10, Math.min(32, -10 + midY * 42));
+
       if (camPinching) {
+        peaceFrames = 0;
+        stopTrajectory();
+        camCursorRing.visible = false;
         camBar.classList.add('pinching');
         camState.textContent = 'AGARRADO · MOVIENDO';
-        const midX = 1 - (thumb.x + index.x) * 0.5;
-        const midY = 1 - (thumb.y + index.y) * 0.5;
-        const nextX = Math.max(-10, Math.min(48, -10 + midX * 58));
-        const nextY = Math.max(-10, Math.min(32, -10 + midY * 42));
-        targetX += (nextX - targetX) * 0.35;
-        targetY += (nextY - targetY) * 0.35;
+        targetX += (aimX - targetX) * 0.35;
+        targetY += (aimY - targetY) * 0.35;
         pushTrailPoint(targetX, targetY);
         handleSphere.scale.setScalar(1.28);
       } else {
         camBar.classList.remove('pinching');
-        camState.textContent = 'MANO DETECTADA';
         handleSphere.scale.setScalar(1.0);
+        camCursorRing.visible = true;
+        camCursorRing.position.set(aimX * CM, 0.098, -aimY * CM);
+
+        const now = performance.now();
+        if (now > peaceCooldownUntil && isPeaceGesture(lm)) {
+          peaceFrames++;
+          if (peaceFrames >= 5) {
+            useElbowUp = !useElbowUp;
+            peaceCooldownUntil = now + 1200;
+            peaceFrames = 0;
+            camState.textContent = '✌️ CODO INVERTIDO';
+          }
+        } else {
+          peaceFrames = 0;
+          if (now > peaceCooldownUntil - 600) {
+            camState.textContent = 'MANO ABIERTA · ✌️ INVERTIR';
+          }
+        }
       }
     }
 
@@ -1228,6 +1430,14 @@
         updateXrHands();
       }
 
+      if (activeTraj && !isDragging) {
+        trajPhase = (trajPhase + dt * 0.16) % 1;
+        const pt = sampleTrajectory(activeTraj, trajPhase, L1, L2);
+        targetX = pt.x;
+        targetY = pt.y;
+        pushTrailPoint(targetX, targetY);
+      }
+
       const ik = solveIKGeneral(targetX, targetY, L1, L2);
       const active = (ik.status === 'two' && useElbowUp) ? ik.sol2 : ik.sol1;
       const alt = (ik.status === 'two') ? (useElbowUp ? ik.sol1 : ik.sol2) : null;
@@ -1236,6 +1446,8 @@
       curB = lerpAngleRad(curB, (active.b * Math.PI) / 180, smooth);
       solidArm.link1Pivot.rotation.y = curA;
       solidArm.elbowPivot.rotation.y = curB;
+      arcA.setAngle(curA);
+      arcB.setAngle(curB);
 
       ghostArm.root.visible = Boolean(showGhost && alt);
       if (alt) {
