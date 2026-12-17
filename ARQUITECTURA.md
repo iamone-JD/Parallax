@@ -8,11 +8,13 @@ Documento vivo que resume qué hace el proyecto, su arquitectura, stack tecnoló
 
 **Parallax** es un laboratorio educativo web en 3D y Realidad Aumentada (RA) orientado a la enseñanza de robótica plana (brazo 2R de 2 grados de libertad), nacido como piloto independiente propuesto para la UNC.
 
-### Capacidades implementadas (v1.4 — Etapas 1 a 3 + Fases A–D)
+### Capacidades implementadas (v1.5 — Etapas 1 a 3 + Fases A–D + Primera Entrega PV-00.1 / PV-00.4)
 - **Práctica 01 · Reto (Cinemática directa):** selector de posturas `A (0°/90°)`, `B (90°/−90°)`, `C (0°/0°)` y comparación simultánea `A+B` (postura B translúcida con `alphaMode: "BLEND"`), seguimiento de progreso (`0/2 → 2/2`) con botón de reinicio, **mini-evaluación de cierre** conectada automáticamente al campo `explica_codo` del registro CSV y leyenda de colores.
 - **Práctica 02 · Ángulos (Espacio de trabajo):** sliders continuos de `a` y `b`, diagrama 2D SVG en tiempo real con alcance máximo $R = 40\text{ cm}$ y generación dinámica de `.glb` en el navegador (`Blob` URL).
 - **Práctica 03 · Cinemática inversa:** selección interactiva de cualquier objetivo `(x, y)` tocando el tablero 2D o con sliders; cálculo analítico de 2 soluciones (codo abajo / codo arriba), comparación dual 3D con objetivo móvil, detección de singularidades (`r = 40 cm`, `r = 0 cm`) y puntos fuera de alcance.
 - **Modo Holograma 3D, WebXR y Control por Manos (`web/holo.html` — Fases A–D):** escena articulada en **Three.js 0.170.0** a 60–90 fps con post-procesado neón (`UnrealBloomPass`), HUD colapsable, **arcos luminosos 3D de $\theta_1$ y $\theta_2$**, arrastre directo en 3D, **trayectorias automáticas** (`Círculo`, `Cuadrado`, `Línea`, `∞ Infinito`) adaptadas a $L_1, L_2 \in [10, 30]\text{ cm}$, brazo fantasma sincronizado, estela 3D, sesión **WebXR `immersive-ar`** con `hit-test` y **Hand Tracking `XRHand`**, y **control por manos con cámara** (**MediaPipe Hand Landmarker 0.10.14** local) con cursor holográfico de mano abierta, pellizco con histéresis y gesto **✌️** para invertir el codo.
+- **Diagnóstico técnico PV-00.1 (`web/diagnostic.html`):** pruebas en Safari iOS (pensado para iPhone 8 Plus / perfil Lite) de cámara trasera 720p/30fps + valores efectivos, WebGL 2, shader Natural/Focus, Bloom ON/OFF, giroscopio/acelerómetro con `requestPermission()`, MediaPipe CPU/GPU, vista dividida con cuadrícula proporcional, detector de cuadro congelado, benchmarks cronometrados y exportación JSON bajo contrato `parallax.diagnostic.v1`.
+- **Piloto de Mesa AR + DR PV-00.4 (`web/mediated.html`):** seguimiento en tiempo real de una ficha física por segmentación HSV (con muestreo táctil de color y alternativa de toque manual), calibración plana por homografía DLT de 4 esquinas (`web/mediated/homography.js`), validación de 5 puntos independientes (meta mediana ≤ 1,0 cm), modos **Natural** y **Focus (Realidad Disminuida)** aplicados *después* del análisis del cuadro original, y proyección en perspectiva del brazo 2R con $L_1, L_2$ configurables y manejo seguro de pérdida/oclusión (`state: "lost"` sin volver al origen).
 - **PWA ligera (iOS / Android):** icono vectorial `favicon.svg`, `manifest.webmanifest` y metadatos `apple-mobile-web-app-capable` para instalar en pantalla de inicio a pantalla completa.
 - **Realidad Aumentada móvil:** soporte para WebXR (con barra HUD flotante dentro de cámara en Android Chrome para alternar `A`, `B`, `C` y `A+B` sin perder el anclaje), Scene Viewer (Android) y Quick Look (iOS Safari).
 - **Herramientas de aula:** panel de registro del piloto con cronómetro, persistencia en `localStorage` y exportación RFC 4180 a `registro.csv`; generador de códigos QR ISO/IEC 18004 (Versiones 1–6) 100% offline en SVG apuntando por defecto a `https://iamone-jd.github.io/Parallax/`.
@@ -29,8 +31,9 @@ flowchart LR
     WEB --> EMP["empaquetar.py\n(base64 + inline)"]
     EMP --> OFF["Respaldo_3D.html\n(100% offline)"]
     HOLO["web/holo.html\n(Three.js 60 fps)"] --> CI["GitHub Actions\nci-pages.yml"]
+    MED["web/mediated.html +\nweb/diagnostic.html"] --> CI
     WEB --> CI
-    CI --> PAGES["GitHub Pages\n(HTTPS + RA + Holo)"]
+    CI --> PAGES["GitHub Pages\n(HTTPS + RA + Holo + Mediated)"]
     OFF --> ZIP["construir.py ->\nCABE_2R_UNC.zip"]
 ```
 
@@ -48,7 +51,8 @@ flowchart LR
 | Generación 3D offline | **Python 3** (biblioteca estándar) | Genera `.glb` binarios glTF 2.0 válidos sin dependencias externas (`generar.py`), empaqueta offline (`empaquetar.py`) y valida/zipea (`construir.py`). |
 | Visor 3D y RA (Piloto) | **HTML5 / CSS3 / JS ES6+**, **`@google/model-viewer` 4.x** (`web/view.js`) | Interfaz de las prácticas 01–03, WebXR DOM Overlay, generación dinámica de `.glb` en JS puro, diagrama 2D SVG y QR offline. |
 | Laboratorio Holográfico | **Three.js 0.170.0** (`UnrealBloomPass`) + **WebXR Device API** + **MediaPipe Tasks Vision 0.10.14** (`HandLandmarker`) | Escena articulada en metros reales (`workspaceRoot`), resplandor neón Stark, manipulación 3D, WebXR `XRHand` y control por gestos con cámara 100% local (`web/holo.html`). |
-| Pruebas automatizadas | **Python 3** + **Node.js 22** (`tests/verificar.mjs`) | Validación binaria glTF 2.0, sintaxis JS, exactitud FK/IK (fija y general), GLB dinámico, CSV RFC 4180 y matriz QR. |
+| Realidad Mediada y Diagnóstico | **ES Modules puros** (`shared/kinematics.js`, `mediated/homography.js`, `mediated/hsv.js`), Canvas 2D, WebGL 2 + GLSL `ShaderMaterial` | Calibración plana DLT de 4 esquinas, segmentación HSV sobre cuadro original, modos Natural/Focus (DR), diagnóstico `parallax.diagnostic.v1` y percepción `parallax.perception.v1`. |
+| Pruebas automatizadas | **Python 3** + **Node.js 22** (`tests/verificar.mjs` — 12 checks) | Validación binaria glTF 2.0, sintaxis JS, exactitud FK/IK (fija y general), DLT/homografía, detección HSV + oclusión, GLB dinámico, CSV RFC 4180, matriz QR y contratos PV-00. |
 | CI / CD y Hosting | **GitHub Actions** + **GitHub Pages** (`_headers` para Cloudflare Pages) | Verificación automática en `dev`/`main` y publicación HTTPS en `https://iamone-jd.github.io/Parallax/`. |
 
 ---
@@ -58,10 +62,11 @@ flowchart LR
 ```text
 .
 ├── ARQUITECTURA.md                  # Este documento (vivo por fase)
+├── PLAN_IMPLEMENTACION.md           # Plan maestro Parallax XR y Parallax Vision
 ├── README.md                        # Documentación general del repositorio
-├── .github/workflows/ci-pages.yml   # CI + despliegue a GitHub Pages
-├── tests/verificar.mjs              # Pruebas automatizadas de lógica JS
-├── CABE_2R_UNC.zip                  # Paquete distribuible completo
+├── .github/workflows/ci-pages.yml   # CI (main, dev, feat/**) + GitHub Pages
+├── tests/verificar.mjs              # 12 pruebas automatizadas de lógica, CV y contratos
+├── CABE_2R_UNC.zip                  # Paquete distribuible completo (excluye models/)
 └── CABE_2R_UNC/
     ├── generar.py                   # Generador glTF 2.0 (.glb)
     ├── empaquetar.py                # Empaquetador offline -> Respaldo_3D.html
@@ -72,6 +77,11 @@ flowchart LR
     └── web/                         # Carpeta pública desplegada en HTTPS
         ├── index.html               # Prácticas 01, 02 y 03 + mini-evaluación + CSV + QR
         ├── holo.html                # Laboratorio Holográfico 3D/WebXR/Manos/Trayectorias
+        ├── mediated.html            # Piloto de mesa AR + DR (Natural/Focus + ficha HSV)
+        ├── diagnostic.html          # Diagnóstico técnico PV-00.1 (Safari iPhone 8 Plus)
+        ├── shared/kinematics.js     # Fuente única de FK/IK 2R y labToWorld (cm -> m)
+        ├── mediated/homography.js   # Homografía DLT 4 puntos, inversa y validación 5 pts
+        ├── mediated/hsv.js          # Segmentación HSV, muestreo táctil y oclusión
         ├── favicon.svg              # Icono vectorial PWA
         ├── manifest.webmanifest     # Manifiesto PWA (instalable en iOS/Android)
         ├── view.js                  # @google/model-viewer empaquetado
@@ -94,3 +104,5 @@ flowchart LR
 | **Fase B (WebXR + Hand Tracking)** | Completada | Sesión `immersive-ar` en `holo.html` con passthrough transparente, retícula `hit-test` para anclar sobre mesa, DOM Overlay y detección de manos `XRHand` (*pinch-to-grab* en gafas MR/RA). |
 | **Fase C (Gestos con webcam + Bloom)** | Completada | Control por manos en el aire sin gafas usando MediaPipe Hand Landmarker 100% local (vista PIP espejo, 21 puntos, pellizco con histéresis) + efecto neón `UnrealBloomPass` conmutable en `holo.html`. |
 | **Fase D (Pulido Stark + Trayectorias + PWA)** | Completada | HUD colapsable, arcos luminosos 3D de $\theta_1$/$\theta_2$, trayectorias automáticas (`Círculo`, `Cuadrado`, `Línea`, `∞`), cursor de mano abierta + gesto ✌️ para invertir codo, mini-evaluación conectada a `registro.csv` y soporte PWA (`favicon.svg` + `manifest.webmanifest`). |
+| **Primera Entrega (PV-00.1 + PV-00.4)** | Completada | Diagnóstico `web/diagnostic.html` (`parallax.diagnostic.v1` listo para Safari iPhone 8 Plus) y piloto de mesa `web/mediated.html` (`shared/kinematics.js`, `mediated/homography.js`, `mediated/hsv.js`, Natural/Focus DR, validación 5 puntos ≤ 1 cm y 12 pruebas automatizadas). |
+| **Siguiente (Validación física + PV-01)** | Pendiente | Ejecutar `diagnostic.html` en iPhone 8 Plus (exportar JSON), validar error ≤ 1 cm en tablero físico con webcam, y decidir batería/óptica antes de gastos. |

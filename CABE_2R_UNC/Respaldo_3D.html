@@ -1557,7 +1557,9 @@ var PC=function(t,e,i,n){for(var r,s=arguments.length,a=s<3?e:null===n?n=Object.
   <header>
     <b id="app-brand">Parallax</b>
     <div class="header-right">
-      <a class="holo-link" id="holo-link" href="holo.html">✦ Modo Holograma 3D</a>
+      <a class="holo-link online-only" id="holo-link" href="holo.html">✦ Holograma 3D</a>
+      <a class="holo-link online-only" href="mediated.html">◎ Mesa AR+DR</a>
+      <a class="holo-link online-only" href="diagnostic.html">⚙ Diagnóstico</a>
       <small>Robótica · Laboratorio 2R</small>
     </div>
   </header>
@@ -2344,8 +2346,7 @@ var PC=function(t,e,i,n){for(var r,s=arguments.length,a=s<3?e:null===n?n=Object.
 
     if (location.protocol === 'file:') {
       v.removeAttribute('ar');
-      const hl = document.getElementById('holo-link');
-      if (hl) hl.style.display = 'none';
+      document.querySelectorAll('.online-only').forEach((el) => { el.style.display = 'none'; });
     }
 
     btns.forEach((b, i) => { b.onclick = () => choose(i); });

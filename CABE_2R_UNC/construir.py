@@ -20,7 +20,7 @@ from pathlib import Path
 import empaquetar
 import generar
 
-EXCLUDED_NAMES = {'.DS_Store', '__pycache__'}
+EXCLUDED_NAMES = {'.DS_Store', '__pycache__', 'models'}
 EXCLUDED_SUFFIXES = {'.pyc', '.pyo'}
 MODEL_LABELS = ('A', 'B', 'C', 'AB')
 

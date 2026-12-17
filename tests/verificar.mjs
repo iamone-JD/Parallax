@@ -242,3 +242,123 @@ if (!html.includes('id="quiz-box"') || !html.includes('id="btn-reset-reto"')) {
   throw new Error('Faltan elementos de mini-evaluación/reinicio en index.html');
 }
 console.log('[PASS] 8. PWA (favicon + manifest) y mini-evaluación de cierre validados');
+
+// 9. Módulo shared/kinematics.js: todos los casos de la Sección 6 del plan + labToWorld
+const kin = await import('../CABE_2R_UNC/web/shared/kinematics.js');
+const wPt = kin.labToWorld(20, 10, 6);
+if (Math.hypot(wPt[0] - 0.2, wPt[1] - 0.06, wPt[2] + 0.1) > 1e-9) {
+  throw new Error(`labToWorld inválido: ${JSON.stringify(wPt)}`);
+}
+const c1 = kin.solveIKGeneral(20, 20, 20, 20);
+if (c1.status !== 'two' || Math.abs(c1.sol1.a) > 1e-6 || Math.abs(c1.sol1.b - 90) > 1e-6 || Math.abs(c1.sol2.a - 90) > 1e-6 || Math.abs(c1.sol2.b + 90) > 1e-6) {
+  throw new Error('Caso (20,20) falló en shared/kinematics.js');
+}
+if (kin.solveIKGeneral(40, 0, 20, 20).status !== 'singular-max') throw new Error('Caso (40,0) falló');
+const cZero = kin.solveIKGeneral(0, 0, 20, 20);
+if (cZero.status !== 'singular-min' || !Number.isFinite(cZero.sol1.a) || !Number.isFinite(cZero.sol1.b)) {
+  throw new Error('Caso (0,0) plegado falló');
+}
+const cDead = kin.solveIKGeneral(10, 0, 30, 10);
+if (cDead.status !== 'out-min' || cDead.reachable !== false || cDead.rMin !== 20) {
+  throw new Error('Caso zona interior L=30/10 en (10,0) falló');
+}
+const cShort = kin.solveIKGeneral(20, 20, 12, 12);
+if (cShort.status !== 'out-max' || cShort.reachable !== false || Math.abs(cShort.r - Math.hypot(20, 20)) > 1e-6 || cShort.rMax !== 24) {
+  throw new Error('Caso cambio de alcance L=12/12 en (20,20) falló');
+}
+console.log('[PASS] 9. shared/kinematics.js validado (6 casos Sección 6 + labToWorld)');
+
+// 10. Módulo mediated/homography.js: DLT proyectiva, rechazo degenerado, inversa y validación 5 puntos
+const hom = await import('../CABE_2R_UNC/web/mediated/homography.js');
+const boardQuad = [[0, 0], [40, 0], [40, 20], [0, 20]];
+const imgQuad = [[140, 440], [820, 430], [740, 130], [220, 140]];
+const H = hom.computeHomography(imgQuad, boardQuad);
+const Hinv = hom.invertHomography(H);
+if (!H || !Hinv) throw new Error('computeHomography / invertHomography falló');
+for (let i = 0; i < 4; i++) {
+  const cm = hom.applyHomography(H, imgQuad[i][0], imgQuad[i][1]);
+  if (Math.hypot(cm.x - boardQuad[i][0], cm.y - boardQuad[i][1]) > 1e-6) {
+    throw new Error(`Error de homografía en esquina ${i}`);
+  }
+  const pxBack = hom.applyHomography(Hinv, cm.x, cm.y);
+  if (Math.hypot(pxBack.x - imgQuad[i][0], pxBack.y - imgQuad[i][1]) > 1e-5) {
+    throw new Error(`Error de homografía inversa en esquina ${i}`);
+  }
+}
+// Rechazo de puntos colineales o duplicados
+if (hom.computeHomography([[0, 0], [10, 0], [20, 0], [30, 10]], boardQuad) !== null) {
+  throw new Error('Homografía debería rechazar 3 puntos colineales');
+}
+if (hom.computeHomography([[0, 0], [0, 0], [40, 20], [0, 20]], boardQuad) !== null) {
+  throw new Error('Homografía debería rechazar puntos duplicados');
+}
+// Validación de 5 puntos independientes proyectados con ruido <= 0.3 cm
+const valPairs = [[10, 5], [20, 10], [20, 20], [30, 15], [35, 5]].map(([x, y]) => {
+  const p = hom.applyHomography(Hinv, x + 0.15, y - 0.1);
+  return { pixel: [p.x, p.y], expectedCm: [x, y] };
+});
+const evalRes = hom.evaluateCalibration(H, valPairs, 1.0);
+if (!evalRes.pass || evalRes.medianCm > 0.25) {
+  throw new Error(`evaluateCalibration inesperado: ${JSON.stringify(evalRes)}`);
+}
+console.log('[PASS] 10. mediated/homography.js validado (DLT, inversa, rechazo colineal y 5 puntos)');
+
+// 11. Módulo mediated/hsv.js: detección de ficha con escala original y pérdida por oclusión
+const hsv = await import('../CABE_2R_UNC/web/mediated/hsv.js');
+const aw = 320;
+const ah = 180;
+const rgba = new Uint8ClampedArray(aw * ah * 4);
+for (let i = 0; i < rgba.length; i += 4) { rgba[i] = 24; rgba[i + 1] = 32; rgba[i + 2] = 44; rgba[i + 3] = 255; }
+// Dibujar ficha naranja centrada en (160, 90) de análisis -> (640, 360) en captura 1280x720
+for (let y = 78; y <= 102; y++) {
+  for (let x = 148; x <= 172; x++) {
+    if (Math.hypot(x - 160, y - 90) <= 10) {
+      const idx = (y * aw + x) * 4;
+      rgba[idx] = 250; rgba[idx + 1] = 105; rgba[idx + 2] = 20; rgba[idx + 3] = 255;
+    }
+  }
+}
+const detOk = hsv.detectTokenHSV({ width: aw, height: ah, data: rgba }, { ...hsv.COLOR_PRESETS.orange, origWidth: 1280, origHeight: 720 });
+if (detOk.state !== 'tracked' || Math.hypot(detOk.center_px[0] - 640, detOk.center_px[1] - 360) > 4.5) {
+  throw new Error(`Detección HSV inexacta: ${JSON.stringify(detOk)}`);
+}
+const emptyRgba = new Uint8ClampedArray(aw * ah * 4);
+const detLost = hsv.detectTokenHSV({ width: aw, height: ah, data: emptyRgba }, { ...hsv.COLOR_PRESETS.orange, origWidth: 1280, origHeight: 720 });
+if (detLost.state !== 'lost' || detLost.center_px !== null) {
+  throw new Error(`Oclusión HSV debe devolver lost/null: ${JSON.stringify(detLost)}`);
+}
+console.log('[PASS] 11. mediated/hsv.js validado (centro en escala 1280×720 y pérdida por oclusión)');
+
+// 12. Contratos de web/diagnostic.html (PV-00.1) y web/mediated.html (PV-00.4)
+const diagHtml = fs.readFileSync(path.join(root, 'CABE_2R_UNC/web/diagnostic.html'), 'utf8');
+for (const key of [
+  'parallax.diagnostic.v1',
+  'battery_health_pct_manual',
+  'camera_requested',
+  'camera_actual',
+  'orientation_events',
+  'motion_events',
+  'hands_available',
+  'render_fps_median',
+  'capture_fps',
+  'analysis_fps',
+  'latency_ms_p50',
+  'latency_ms_p95',
+  'tracking_losses',
+  'thermal_warning_observed',
+  'requestPermission',
+]) {
+  if (!diagHtml.includes(key)) throw new Error(`Falta campo/API de diagnóstico (${key}) en diagnostic.html`);
+}
+const medHtml = fs.readFileSync(path.join(root, 'CABE_2R_UNC/web/mediated.html'), 'utf8');
+for (const key of [
+  'parallax.perception.v1',
+  'computeHomography',
+  'detectTokenHSV',
+  'evaluateCalibration',
+  'Volver a Natural',
+  'Calibrar 4 esquinas',
+]) {
+  if (!medHtml.includes(key)) throw new Error(`Falta elemento de realidad mediada (${key}) en mediated.html`);
+}
+console.log('[PASS] 12. Contratos PV-00.1 (diagnostic.html) y PV-00.4 (mediated.html) validados');

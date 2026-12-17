@@ -1,0 +1,1044 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Parallax Mediated PV-00.4 · Realidad Mediada (AR + DR) sobre mesa: calibración por homografía, seguimiento HSV de ficha física y brazo 2R.">
+  <meta name="theme-color" content="#06101b">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
+  <title>Parallax • Realidad Mediada (Mesa 2R)</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: auto;
+      max-width: 1220px;
+      padding: 0 3.5vw 42px;
+      background: #06101b;
+      color: #dff4ff;
+      font: 15px/1.42 system-ui, -apple-system, sans-serif;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 16px 0;
+      border-bottom: 1px solid rgba(34, 211, 238, 0.25);
+    }
+    header b { font-size: 20px; letter-spacing: 0.4px; }
+    .nav-links { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav-links a {
+      text-decoration: none;
+      color: #7fe6f8;
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      background: rgba(7, 20, 34, 0.85);
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      margin-top: 14px;
+    }
+    @media (min-width: 920px) {
+      .layout { grid-template-columns: 1.45fr 1fr; align-items: start; }
+    }
+    .card {
+      background: rgba(10, 24, 39, 0.92);
+      border: 1px solid rgba(34, 211, 238, 0.25);
+      border-radius: 16px;
+      padding: 13px 14px;
+    }
+    .card h2 {
+      margin: 0 0 8px;
+      font: 700 11.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: #22d3ee;
+    }
+    .stage-box {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #020810;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid rgba(34, 211, 238, 0.3);
+      user-select: none;
+    }
+    .stage-box video { display: none; }
+    .stage-box canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    .hud-chip {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      background: rgba(4, 11, 20, 0.84);
+      border: 1px solid rgba(34, 211, 238, 0.4);
+      border-radius: 9px;
+      padding: 5px 10px;
+      font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #a5f3fc;
+      pointer-events: none;
+    }
+    .hud-chip.warn { color: #fde68a; border-color: rgba(251, 191, 36, 0.55); }
+    .hud-chip.lost { color: #fca5a5; border-color: rgba(248, 113, 113, 0.6); }
+    .hud-escape {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      font-size: 12px;
+      padding: 6px 10px;
+      background: rgba(4, 11, 20, 0.84);
+      border: 1px solid rgba(34, 211, 238, 0.45);
+      color: #dff4ff;
+      border-radius: 9px;
+    }
+    .telemetry {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+      gap: 7px;
+      margin-top: 10px;
+    }
+    .m {
+      background: rgba(34, 211, 238, 0.06);
+      border: 1px solid rgba(34, 211, 238, 0.2);
+      border-radius: 10px;
+      padding: 6px 8px;
+    }
+    .m span {
+      display: block;
+      font: 600 10px ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #7eb8cf;
+      text-transform: uppercase;
+    }
+    .m strong {
+      font: 700 14px ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #effbff;
+    }
+    .status-line {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      font: 600 12.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+      border: 1px solid rgba(34, 211, 238, 0.3);
+      background: rgba(34, 211, 238, 0.08);
+      color: #a5f3fc;
+    }
+    .status-line.ok { color: #6ee7b7; border-color: rgba(52, 211, 153, 0.45); background: rgba(16, 185, 129, 0.1); }
+    .status-line.warn { color: #fde68a; border-color: rgba(251, 191, 36, 0.5); background: rgba(251, 191, 36, 0.1); }
+    .status-line.lost { color: #fca5a5; border-color: rgba(248, 113, 113, 0.55); background: rgba(239, 68, 68, 0.12); }
+    .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    button {
+      font: 600 12.5px system-ui, -apple-system, sans-serif;
+      color: #dff4ff;
+      background: rgba(34, 211, 238, 0.11);
+      border: 1px solid rgba(34, 211, 238, 0.34);
+      border-radius: 10px;
+      padding: 7px 10px;
+      cursor: pointer;
+    }
+    button:hover { border-color: #22d3ee; }
+    button[aria-pressed="true"], .btn-accent {
+      background: #22d3ee;
+      border-color: #22d3ee;
+      color: #031522;
+    }
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.16);
+      border-color: rgba(248, 113, 113, 0.5);
+      color: #fecaca;
+    }
+    .row { margin-top: 8px; }
+    .row-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12.5px;
+      color: #9ed0e3;
+      margin-bottom: 2px;
+    }
+    .row-head strong {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #dff4ff;
+    }
+    input[type="range"] { width: 100%; accent-color: #22d3ee; cursor: pointer; }
+    select, input[type="number"] {
+      padding: 6px 8px;
+      border-radius: 8px;
+      border: 1px solid rgba(34, 211, 238, 0.3);
+      background: #061321;
+      color: #dff4ff;
+      font: inherit;
+      font-size: 13px;
+    }
+    .inline-fields {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 6px;
+    }
+    label.f { font-size: 12px; color: #8cc2d6; display: block; }
+    label.f input, label.f select { width: 100%; margin-top: 3px; }
+    details {
+      margin-top: 10px;
+      background: rgba(6, 17, 29, 0.75);
+      border: 1px solid rgba(34, 211, 238, 0.22);
+      border-radius: 12px;
+      padding: 9px 11px;
+      font-size: 13px;
+    }
+    summary { cursor: pointer; font-weight: 700; color: #7fe6f8; }
+    pre.json-mini {
+      margin: 8px 0 0;
+      padding: 8px;
+      border-radius: 8px;
+      background: #020810;
+      overflow: auto;
+      font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #bae6fd;
+    }
+    .small { font-size: 12px; color: #7eb8cf; margin: 6px 0 0; }
+    .val-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 8px;
+      font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .val-table th, .val-table td {
+      border-bottom: 1px solid rgba(34, 211, 238, 0.16);
+      padding: 4px 5px;
+      text-align: left;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <b>Parallax // Realidad Mediada (Mesa 2R)</b>
+    <nav class="nav-links">
+      <a href="index.html">Prácticas 01–03</a>
+      <a href="holo.html">Holograma 3D</a>
+      <a href="diagnostic.html">Diagnóstico PV-00.1</a>
+    </nav>
+  </header>
+
+  <div class="layout">
+    <!-- Columna principal: video + realidad mediada (Natural/Focus) + brazo 2R en perspectiva -->
+    <section class="card">
+      <h2>Escena de mesa en vivo (AR + DR)</h2>
+      <div class="stage-box">
+        <video id="cam-video" playsinline muted></video>
+        <canvas id="stage-canvas" width="960" height="540" aria-label="Video en vivo con superposición 2R y realidad disminuida"></canvas>
+        <div class="hud-chip" id="hud-chip">SIN CÁMARA · INICIA CÁMARA O MODO DEMO</div>
+        <button type="button" class="hud-escape" id="btn-escape-natural">Volver a Natural</button>
+      </div>
+
+      <div class="telemetry">
+        <div class="m"><span>Ficha X</span><strong id="t-x">—</strong></div>
+        <div class="m"><span>Ficha Y</span><strong id="t-y">—</strong></div>
+        <div class="m"><span>Radio r</span><strong id="t-r">—</strong></div>
+        <div class="m"><span>θ₁ (a)</span><strong id="t-a">—</strong></div>
+        <div class="m"><span>θ₂ (b)</span><strong id="t-b">—</strong></div>
+        <div class="m"><span>Análisis</span><strong id="t-ms">—</strong></div>
+      </div>
+
+      <div id="status-line" class="status-line">
+        1) Inicia la cámara · 2) Calibra las 4 esquinas del tablero (o usa Encuadre rápido) · 3) Coloca tu ficha física.
+      </div>
+    </section>
+
+    <!-- Columna de controles -->
+    <div style="display:grid;gap:12px">
+      <!-- 1. Cámara y Modos Natural / Focus (DR) -->
+      <section class="card">
+        <h2>1. Cámara y Realidad Disminuida (DR)</h2>
+        <div class="inline-fields">
+          <label class="f">Lente
+            <select id="sel-facing">
+              <option value="environment">Trasera (móvil / soporte)</option>
+              <option value="user" selected>Webcam frontal (laptop)</option>
+            </select>
+          </label>
+          <label class="f">Modo visual
+            <select id="sel-vmode">
+              <option value="natural">Natural (video original)</option>
+              <option value="focus" selected>Focus (DR · atenúa exterior)</option>
+            </select>
+          </label>
+        </div>
+        <div class="btns">
+          <button type="button" id="btn-cam-start" class="btn-accent">Iniciar cámara</button>
+          <button type="button" id="btn-cam-stop" class="btn-danger" disabled>Detener</button>
+          <button type="button" id="btn-mirror" aria-pressed="false">Espejo: OFF</button>
+        </div>
+        <div class="row">
+          <div class="row-head">
+            <label for="s-dr">Intensidad Focus (DR)</label>
+            <strong id="v-dr">78%</strong>
+          </div>
+          <input id="s-dr" type="range" min="0" max="100" step="2" value="78">
+        </div>
+      </section>
+
+      <!-- 2. Calibración de tablero (Homografía 4 esquinas) -->
+      <section class="card">
+        <h2>2. Calibración plana (Homografía 4 esquinas)</h2>
+        <div class="inline-fields">
+          <label class="f">Ancho calibrado X (cm)
+            <input id="in-bw" type="number" min="10" max="60" value="40">
+          </label>
+          <label class="f">Alto calibrado Y (cm)
+            <input id="in-bh" type="number" min="10" max="40" value="20">
+          </label>
+        </div>
+        <div class="btns">
+          <button type="button" id="btn-cal-4" class="btn-accent">Calibrar 4 esquinas</button>
+          <button type="button" id="btn-cal-quick">Encuadre rápido</button>
+          <button type="button" id="btn-cal-clear">Limpiar</button>
+        </div>
+        <p class="small" id="cal-status">Calibración: pendiente (ID sin asignar).</p>
+      </section>
+
+      <!-- 3. Seguimiento de ficha física (HSV) + Brazo 2R -->
+      <section class="card">
+        <h2>3. Ficha física (HSV) y brazo 2R</h2>
+        <div class="btns" id="color-btns">
+          <button type="button" data-color="orange" aria-pressed="true">Naranja</button>
+          <button type="button" data-color="yellow" aria-pressed="false">Amarillo</button>
+          <button type="button" data-color="green" aria-pressed="false">Verde</button>
+          <button type="button" data-color="cyan" aria-pressed="false">Cian</button>
+          <button type="button" data-color="magenta" aria-pressed="false">Magenta</button>
+        </div>
+        <div class="btns">
+          <button type="button" id="btn-sample" aria-pressed="false">🎯 Muestrear ficha en video</button>
+          <button type="button" id="btn-manual" aria-pressed="false">Modo toque manual</button>
+        </div>
+        <div class="row">
+          <div class="row-head">
+            <label for="s-htol">Tolerancia de tono (Hue ±)</label>
+            <strong id="v-htol">18°</strong>
+          </div>
+          <input id="s-htol" type="range" min="6" max="45" step="1" value="18">
+        </div>
+        <div class="row">
+          <div class="row-head">
+            <label for="s-smin">Saturación mínima</label>
+            <strong id="v-smin">0.45</strong>
+          </div>
+          <input id="s-smin" type="range" min="0.15" max="0.85" step="0.02" value="0.45">
+        </div>
+
+        <div class="btns" style="margin-top:10px">
+          <button type="button" id="btn-elbow">Invertir codo (A ↔ B)</button>
+          <button type="button" id="btn-ghost" aria-pressed="true">Comparar A+B: ON</button>
+        </div>
+        <div class="row">
+          <div class="row-head">
+            <label for="s-l1">Eslabón L₁</label>
+            <strong id="v-l1">20 cm</strong>
+          </div>
+          <input id="s-l1" type="range" min="10" max="30" step="1" value="20">
+        </div>
+        <div class="row">
+          <div class="row-head">
+            <label for="s-l2">Eslabón L₂</label>
+            <strong id="v-l2">20 cm</strong>
+          </div>
+          <input id="s-l2" type="range" min="10" max="30" step="1" value="20">
+        </div>
+        <div class="btns">
+          <button type="button" data-len="20,20">20 / 20 cm</button>
+          <button type="button" data-len="12,12">12 / 12 (sin alcance en 20,20)</button>
+          <button type="button" data-len="30,10">30 / 10 (zona muerta)</button>
+        </div>
+      </section>
+
+      <!-- 4. Validación de 5 puntos + contrato parallax.perception.v1 -->
+      <details>
+        <summary>4. Validación de precisión (5 puntos ≤ 1 cm) y JSON</summary>
+        <p class="small">Coloca la ficha en cada punto de prueba y pulsa <b>Capturar punto</b> (o toca el punto en el video).</p>
+        <div class="btns">
+          <button type="button" id="btn-val-cap" class="btn-accent">Capturar punto #1</button>
+          <button type="button" id="btn-val-reset">Reiniciar 5 puntos</button>
+          <button type="button" id="btn-val-export">Exportar validación JSON</button>
+        </div>
+        <table class="val-table">
+          <thead><tr><th>#</th><th>Real (cm)</th><th>Medido (cm)</th><th>Error</th></tr></thead>
+          <tbody id="val-tbody"></tbody>
+        </table>
+        <p class="small" id="val-summary">Mediana: — · Máximo: — (meta ≤ 1,0 cm)</p>
+        <pre class="json-mini" id="perception-json"></pre>
+      </details>
+    </div>
+  </div>
+
+  <script type="module">
+    import { fk, solveIKGeneral } from './shared/kinematics.js';
+    import { computeHomography, applyHomography, invertHomography, evaluateCalibration, pointInQuad } from './mediated/homography.js';
+    import { COLOR_PRESETS, sampleColorAt, detectTokenHSV } from './mediated/hsv.js';
+
+    const video = document.getElementById('cam-video');
+    const canvas = document.getElementById('stage-canvas');
+    const ctx = canvas.getContext('2d');
+    const hudChip = document.getElementById('hud-chip');
+    const statusLine = document.getElementById('status-line');
+
+    // Canvas reducido para analizar siempre el cuadro ORIGINAL antes de filtros DR
+    const analysisCanvas = document.createElement('canvas');
+    analysisCanvas.width = 320;
+    analysisCanvas.height = 180;
+    const actx = analysisCanvas.getContext('2d', { willReadFrequently: true });
+
+    // Canvas auxiliar para construir la capa atenuada de Focus (DR)
+    const dimCanvas = document.createElement('canvas');
+    dimCanvas.width = 480;
+    dimCanvas.height = 270;
+    const dctx = dimCanvas.getContext('2d');
+
+    // --- Estado del sistema ---
+    let camStream = null;
+    let mirrorVideo = false;
+    let visualMode = 'focus';
+    let drIntensity = 0.78;
+    let L1 = 20;
+    let L2 = 20;
+    let useElbowUp = false;
+    let showGhost = true;
+
+    // Calibración plana (4 esquinas en píxeles del canvas 960x540 -> cm del tablero)
+    let calStep = -1; // -1 inactivo, 0..3 esperando esquina
+    let calPixels = [];
+    let H = null;      // pixel -> cm
+    let Hinv = null;   // cm -> pixel
+    let calSeq = 0;
+    let calId = null;
+
+    // Seguimiento HSV y modo manual
+    let hsvCfg = { ...COLOR_PRESETS.orange };
+    let samplingColor = false;
+    let manualMode = false;
+    let frameId = 0;
+    let lastProcMs = 0;
+    let trackedState = 'lost'; // 'tracked' | 'lost'
+    let rawCenterPx = null;
+    let smoothCm = null;       // null hasta tener primera detección o toque válido (NUNCA (0,0) por defecto)
+    let lastValidCm = { x: 20, y: 20 }; // posición mantenida visualmente cuando hay pérdida sin volver a origen
+    let lastPerception = null;
+
+    // Validación de 5 puntos independientes (Sección 12)
+    const VAL_TARGETS = [
+      [10, 5],
+      [20, 10],
+      [20, 20],
+      [30, 15],
+      [35, 5],
+    ];
+    let valSamples = [];
+
+    function boardDims() {
+      const w = Math.max(10, Number(document.getElementById('in-bw').value) || 40);
+      const h = Math.max(10, Number(document.getElementById('in-bh').value) || 20);
+      return { w, h };
+    }
+
+    function cornerLabels() {
+      const { w, h } = boardDims();
+      return [
+        `Esquina 1/4: Origen base (0, 0) cm`,
+        `Esquina 2/4: Eje +X (${w}, 0) cm`,
+        `Esquina 3/4: Superior derecha (${w}, ${h}) cm`,
+        `Esquina 4/4: Eje +Y (0, ${h}) cm`,
+      ];
+    }
+
+    function applyCalibrationFromPixels(pts) {
+      const { w, h } = boardDims();
+      const dst = [[0, 0], [w, 0], [w, h], [0, h]];
+      const mat = computeHomography(pts, dst);
+      if (!mat) {
+        statusLine.className = 'status-line lost';
+        statusLine.textContent = 'Calibración rechazada: puntos repetidos o alineados. Marca las 4 esquinas en orden antihorario.';
+        return false;
+      }
+      const inv = invertHomography(mat);
+      if (!inv) return false;
+      calPixels = pts.map((p) => [p[0], p[1]]);
+      H = mat;
+      Hinv = inv;
+      calSeq++;
+      calId = `mesa-${String(calSeq).padStart(2, '0')}`;
+      valSamples = [];
+      renderValTable();
+      document.getElementById('cal-status').textContent = `Calibración activa: ${calId} (${w}×${h} cm).`;
+      statusLine.className = 'status-line ok';
+      statusLine.textContent = `Tablero calibrado (${calId}). Coloca la ficha dentro del tablero o usa Modo toque manual.`;
+      return true;
+    }
+
+    function quickCalibrate() {
+      const w = canvas.width;
+      const h = canvas.height;
+      // Trapecio natural de mesa vista en perspectiva
+      applyCalibrationFromPixels([
+        [w * 0.16, h * 0.80],
+        [w * 0.84, h * 0.80],
+        [w * 0.76, h * 0.24],
+        [w * 0.24, h * 0.24],
+      ]);
+      calStep = -1;
+    }
+
+    // --- Cámara ---
+    async function startCamera() {
+      stopCamera();
+      const facing = document.getElementById('sel-facing').value;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        statusLine.className = 'status-line lost';
+        statusLine.textContent = 'Cámara no disponible (se requiere HTTPS). Puedes probar con Encuadre rápido + Modo toque manual.';
+        return;
+      }
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: facing },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            frameRate: { ideal: 30 },
+          },
+          audio: false,
+        });
+        video.srcObject = camStream;
+        await video.play();
+        // Por defecto sin espejo en trasera; en frontal el usuario puede alternar espejo
+        mirrorVideo = false;
+        document.getElementById('btn-mirror').setAttribute('aria-pressed', 'false');
+        document.getElementById('btn-mirror').textContent = 'Espejo: OFF';
+        document.getElementById('btn-cam-stop').disabled = false;
+        if (!H) quickCalibrate();
+        statusLine.className = 'status-line ok';
+        statusLine.textContent = 'Cámara activa. Usa "Calibrar 4 esquinas" para ajustar tu mesa real y coloca la ficha física.';
+      } catch (err) {
+        statusLine.className = 'status-line lost';
+        statusLine.textContent = `No se pudo abrir la cámara (${err.name}): ${err.message}. Puedes usar Modo toque manual.`;
+      }
+    }
+
+    function stopCamera() {
+      if (camStream) {
+        camStream.getTracks().forEach((t) => t.stop());
+        camStream = null;
+      }
+      video.srcObject = null;
+      document.getElementById('btn-cam-stop').disabled = true;
+    }
+
+    // --- Interacción táctil / clic sobre el canvas ---
+    function canvasCoordsFromPointer(ev) {
+      const rect = canvas.getBoundingClientRect();
+      return [
+        ((ev.clientX - rect.left) / rect.width) * canvas.width,
+        ((ev.clientY - rect.top) / rect.height) * canvas.height,
+      ];
+    }
+
+    canvas.addEventListener('pointerdown', (ev) => {
+      const [u, v] = canvasCoordsFromPointer(ev);
+
+      if (calStep >= 0) {
+        calPixels.push([u, v]);
+        calStep++;
+        if (calStep < 4) {
+          statusLine.className = 'status-line warn';
+          statusLine.textContent = cornerLabels()[calStep];
+        } else {
+          const pts = [...calPixels];
+          calStep = -1;
+          calPixels = [];
+          applyCalibrationFromPixels(pts);
+        }
+        return;
+      }
+
+      if (samplingColor) {
+        samplingColor = false;
+        document.getElementById('btn-sample').setAttribute('aria-pressed', 'false');
+        if (camStream && video.readyState >= 2) {
+          const ax = (u / canvas.width) * analysisCanvas.width;
+          const ay = (v / canvas.height) * analysisCanvas.height;
+          const img = actx.getImageData(0, 0, analysisCanvas.width, analysisCanvas.height);
+          hsvCfg = sampleColorAt(img, ax, ay);
+          document.getElementById('s-htol').value = hsvCfg.hTol;
+          document.getElementById('v-htol').textContent = hsvCfg.hTol + '°';
+          document.getElementById('s-smin').value = hsvCfg.sMin;
+          document.getElementById('v-smin').textContent = hsvCfg.sMin.toFixed(2);
+          document.querySelectorAll('#color-btns button').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+          statusLine.className = 'status-line ok';
+          statusLine.textContent = `Ficha calibrada: Hue=${hsvCfg.hCenter}° ±${hsvCfg.hTol}°, Sat≥${hsvCfg.sMin.toFixed(2)}.`;
+        } else {
+          statusLine.className = 'status-line warn';
+          statusLine.textContent = 'Inicia la cámara primero para muestrear el color de tu ficha.';
+        }
+        return;
+      }
+
+      if (manualMode && H) {
+        const cm = applyHomography(H, u, v);
+        if (cm) {
+          trackedState = 'tracked';
+          rawCenterPx = [u, v];
+          smoothCm = { x: cm.x, y: cm.y };
+          lastValidCm = { x: cm.x, y: cm.y };
+        }
+      }
+    });
+
+    // --- Dibujo en perspectiva usando H^-1 ---
+    function cmToPx(x, y) {
+      if (!Hinv) return null;
+      const p = applyHomography(Hinv, x, y);
+      return p ? [p.x, p.y] : null;
+    }
+
+    function drawProjectedCircle(radiusCm, strokeStyle, dashed = false) {
+      if (!Hinv || radiusCm <= 0.1) return;
+      ctx.save();
+      ctx.strokeStyle = strokeStyle;
+      ctx.lineWidth = 2;
+      if (dashed) ctx.setLineDash([7, 6]);
+      ctx.beginPath();
+      const steps = 72;
+      let started = false;
+      for (let i = 0; i <= steps; i++) {
+        const th = (i / steps) * Math.PI * 2;
+        const p = cmToPx(radiusCm * Math.cos(th), radiusCm * Math.sin(th));
+        if (!p) continue;
+        if (!started) { ctx.moveTo(p[0], p[1]); started = true; }
+        else ctx.lineTo(p[0], p[1]);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawProjectedArm(aDeg, bDeg, ghost) {
+      const { ex, ey, x, y } = fk(aDeg, bDeg, L1, L2);
+      const p0 = cmToPx(0, 0);
+      const p1 = cmToPx(ex, ey);
+      const p2 = cmToPx(x, y);
+      if (!p0 || !p1 || !p2) return;
+
+      ctx.save();
+      ctx.globalAlpha = ghost ? 0.36 : 0.96;
+      ctx.lineCap = 'round';
+
+      // Eslabón 1 (verde agua)
+      ctx.strokeStyle = '#0fc7a3';
+      ctx.lineWidth = ghost ? 8 : 11;
+      ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.stroke();
+
+      // Eslabón 2 (naranja)
+      ctx.strokeStyle = '#ff6a1a';
+      ctx.lineWidth = ghost ? 8 : 11;
+      ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
+
+      // Articulaciones
+      ctx.fillStyle = '#0c2238';
+      ctx.strokeStyle = '#dff4ff';
+      ctx.lineWidth = 2.5;
+      for (const pt of [p0, p1]) {
+        ctx.beginPath(); ctx.arc(pt[0], pt[1], ghost ? 6 : 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+      // Efector final
+      ctx.fillStyle = '#ff6a1a';
+      ctx.strokeStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(p2[0], p2[1], ghost ? 5 : 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawBoardOverlay() {
+      if (!Hinv) return;
+      const { w, h } = boardDims();
+
+      // Borde y cuadrícula cada 5 cm
+      ctx.save();
+      for (let gx = 0; gx <= w; gx += 5) {
+        const a = cmToPx(gx, 0);
+        const b = cmToPx(gx, h);
+        if (!a || !b) continue;
+        ctx.strokeStyle = gx === 0 ? 'rgba(224, 247, 255, 0.9)' : 'rgba(34, 211, 238, 0.28)';
+        ctx.lineWidth = gx === 0 ? 2.5 : 1.2;
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      }
+      for (let gy = 0; gy <= h; gy += 5) {
+        const a = cmToPx(0, gy);
+        const b = cmToPx(w, gy);
+        if (!a || !b) continue;
+        ctx.strokeStyle = gy === 0 ? 'rgba(224, 247, 255, 0.9)' : 'rgba(34, 211, 238, 0.28)';
+        ctx.lineWidth = gy === 0 ? 2.5 : 1.2;
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      }
+
+      // Referencia clásica (20, 20) cm
+      const p20 = cmToPx(20, 20);
+      if (p20) {
+        ctx.strokeStyle = 'rgba(255, 204, 26, 0.78)';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(p20[0], p20[1], 10, 0, Math.PI * 2); ctx.stroke();
+      }
+
+      // Anillos de alcance R_max y R_min
+      drawProjectedCircle(L1 + L2, 'rgba(34, 211, 238, 0.52)', true);
+      if (Math.abs(L1 - L2) > 0.2) {
+        drawProjectedCircle(Math.abs(L1 - L2), 'rgba(251, 191, 36, 0.65)', true);
+      }
+
+      // Brazo 2R sobre el objetivo actual (nunca vuelve a origen si se pierde la ficha)
+      const ptCm = smoothCm || lastValidCm;
+      const ik = solveIKGeneral(ptCm.x, ptCm.y, L1, L2);
+      const active = (ik.status === 'two' && useElbowUp) ? ik.sol2 : ik.sol1;
+      const alt = ik.status === 'two' ? (useElbowUp ? ik.sol1 : ik.sol2) : null;
+
+      if (showGhost && alt) drawProjectedArm(alt.a, alt.b, true);
+      drawProjectedArm(active.a, active.b, false);
+
+      // Marcador de ficha detectada o línea de advertencia si está fuera de alcance
+      const pTgt = cmToPx(ptCm.x, ptCm.y);
+      if (pTgt) {
+        ctx.strokeStyle = trackedState === 'tracked' ? '#ffcc1a' : 'rgba(248, 113, 113, 0.8)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(pTgt[0], pTgt[1], 12, 0, Math.PI * 2); ctx.stroke();
+        if (!ik.reachable) {
+          const pClamp = cmToPx(ik.clamped.x, ik.clamped.y);
+          if (pClamp) {
+            ctx.setLineDash([5, 5]);
+            ctx.strokeStyle = '#fbbf24';
+            ctx.beginPath(); ctx.moveTo(pClamp[0], pClamp[1]); ctx.lineTo(pTgt[0], pTgt[1]); ctx.stroke();
+          }
+        }
+      }
+
+      // Etiquetas de telemetría
+      document.getElementById('t-x').textContent = trackedState === 'tracked' ? ptCm.x.toFixed(1) : '—';
+      document.getElementById('t-y').textContent = trackedState === 'tracked' ? ptCm.y.toFixed(1) : '—';
+      document.getElementById('t-r').textContent = trackedState === 'tracked' ? ik.r.toFixed(1) : '—';
+      document.getElementById('t-a').textContent = active.a.toFixed(1) + '°';
+      document.getElementById('t-b').textContent = active.b.toFixed(1) + '°';
+
+      if (trackedState === 'lost' && !manualMode && camStream) {
+        hudChip.className = 'hud-chip lost';
+        hudChip.textContent = `FICHA PERDIDA · ${visualMode.toUpperCase()}`;
+      } else if (!ik.reachable) {
+        hudChip.className = 'hud-chip warn';
+        hudChip.textContent = ik.status === 'out-min'
+          ? `ZONA MUERTA (r < ${ik.rMin} cm)`
+          : `FUERA DE ALCANCE (${ik.r.toFixed(1)} > ${ik.rMax} cm)`;
+      } else if (ik.status !== 'two') {
+        hudChip.className = 'hud-chip warn';
+        hudChip.textContent = `SINGULARIDAD · ${visualMode.toUpperCase()}`;
+      } else {
+        hudChip.className = 'hud-chip';
+        hudChip.textContent = `${visualMode.toUpperCase()} · ${useElbowUp ? 'CODO ARRIBA' : 'CODO ABAJO'} (${calId})`;
+      }
+      ctx.restore();
+    }
+
+    function drawVideoToContext(targetCtx, w, h) {
+      targetCtx.save();
+      if (mirrorVideo) {
+        targetCtx.translate(w, 0);
+        targetCtx.scale(-1, 1);
+      }
+      if (camStream && video.readyState >= 2) {
+        targetCtx.drawImage(video, 0, 0, w, h);
+      } else {
+        targetCtx.fillStyle = '#071525';
+        targetCtx.fillRect(0, 0, w, h);
+        targetCtx.fillStyle = 'rgba(126, 184, 207, 0.55)';
+        targetCtx.font = '600 18px ui-monospace, monospace';
+        targetCtx.fillText('Sin cámara · Activa la cámara o usa Encuadre rápido + Modo toque manual', 95, h / 2);
+      }
+      targetCtx.restore();
+    }
+
+    // --- Bucle principal: 1) Analizar ORIGINAL -> 2) Componer Natural/Focus (DR) -> 3) Proyectar 2R ---
+    let lastAnalysisAt = 0;
+    let rafId = null;
+
+    function renderLoop(now) {
+      rafId = requestAnimationFrame(renderLoop);
+      const cw = canvas.width;
+      const ch = canvas.height;
+
+      // 1. Analizar cuadro ORIGINAL antes de aplicar filtros DR (~15-20 FPS para fluidez en móvil)
+      if (camStream && video.readyState >= 2 && !manualMode && (now - lastAnalysisAt) >= 50) {
+        lastAnalysisAt = now;
+        const t0 = performance.now();
+        drawVideoToContext(actx, analysisCanvas.width, analysisCanvas.height);
+        const img = actx.getImageData(0, 0, analysisCanvas.width, analysisCanvas.height);
+
+        const scaleX = analysisCanvas.width / cw;
+        const scaleY = analysisCanvas.height / ch;
+        const roiQuad = calPixels.length === 4
+          ? calPixels.map(([px, py]) => [px * scaleX, py * scaleY])
+          : null;
+
+        const det = detectTokenHSV(img, {
+          ...hsvCfg,
+          origWidth: cw,
+          origHeight: ch,
+          roiFn: roiQuad ? (x, y) => pointInQuad(x, y, roiQuad) : null,
+        });
+        lastProcMs = Math.round((performance.now() - t0) * 10) / 10;
+        frameId++;
+
+        lastPerception = {
+          schema: 'parallax.perception.v1',
+          frame_id: frameId,
+          calibration_id: calId,
+          image_size_px: [cw, ch],
+          target: { state: det.state, center_px: det.center_px },
+          processing_ms: lastProcMs,
+        };
+        document.getElementById('t-ms').textContent = lastProcMs.toFixed(1) + ' ms';
+        if (frameId % 8 === 0) {
+          document.getElementById('perception-json').textContent = JSON.stringify(lastPerception, null, 2);
+        }
+
+        if (det.state === 'tracked' && det.center_px && H) {
+          const cm = applyHomography(H, det.center_px[0], det.center_px[1]);
+          if (cm) {
+            trackedState = 'tracked';
+            rawCenterPx = det.center_px;
+            if (!smoothCm) smoothCm = { x: cm.x, y: cm.y };
+            else {
+              smoothCm.x += (cm.x - smoothCm.x) * 0.38;
+              smoothCm.y += (cm.y - smoothCm.y) * 0.38;
+            }
+            lastValidCm = { x: smoothCm.x, y: smoothCm.y };
+          }
+        } else {
+          // Pérdida u oclusión: marcar lost y NO mandar el brazo al origen
+          trackedState = 'lost';
+          rawCenterPx = null;
+        }
+      }
+
+      // 2. Componer fondo visual: Natural o Focus (Realidad Disminuida)
+      if (visualMode === 'focus' && drIntensity > 0.01) {
+        // Fondo atenuado (desaturado + oscurecido + desenfoque suave)
+        dctx.save();
+        dctx.filter = `grayscale(${Math.round(drIntensity * 90)}%) brightness(${Math.round(100 - drIntensity * 62)}%) blur(${(drIntensity * 4).toFixed(1)}px)`;
+        drawVideoToContext(dctx, dimCanvas.width, dimCanvas.height);
+        dctx.restore();
+        ctx.drawImage(dimCanvas, 0, 0, cw, ch);
+
+        // Ventana limpia (nítida y a color) dentro del tablero calibrado
+        ctx.save();
+        ctx.beginPath();
+        if (calPixels.length === 4) {
+          ctx.moveTo(calPixels[0][0], calPixels[0][1]);
+          for (let i = 1; i < 4; i++) ctx.lineTo(calPixels[i][0], calPixels[i][1]);
+          ctx.closePath();
+        } else {
+          ctx.rect(cw * 0.14, ch * 0.18, cw * 0.72, ch * 0.64);
+        }
+        ctx.clip();
+        drawVideoToContext(ctx, cw, ch);
+        ctx.restore();
+
+        // Resaltado sutil del perímetro limpio
+        if (calPixels.length === 4) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(34, 211, 238, 0.75)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(calPixels[0][0], calPixels[0][1]);
+          for (let i = 1; i < 4; i++) ctx.lineTo(calPixels[i][0], calPixels[i][1]);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.restore();
+        }
+      } else {
+        drawVideoToContext(ctx, cw, ch);
+      }
+
+      // 3. Superposición de puntos durante calibración o proyección del brazo 2R
+      if (calStep >= 0) {
+        ctx.save();
+        calPixels.forEach((p, idx) => {
+          ctx.fillStyle = '#22d3ee';
+          ctx.beginPath(); ctx.arc(p[0], p[1], 7, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#fff';
+          ctx.font = 'bold 13px monospace';
+          ctx.fillText(String(idx + 1), p[0] + 10, p[1] - 8);
+        });
+        ctx.restore();
+      } else {
+        drawBoardOverlay();
+      }
+    }
+
+    // --- Validación de 5 puntos independientes ---
+    function renderValTable() {
+      const tbody = document.getElementById('val-tbody');
+      tbody.innerHTML = VAL_TARGETS.map(([ex, ey], i) => {
+        const s = valSamples[i];
+        const med = s ? `(${s.measured.x.toFixed(1)}, ${s.measured.y.toFixed(1)})` : '—';
+        const err = s ? `${s.errCm.toFixed(2)} cm` : '—';
+        return `<tr><td>${i + 1}</td><td>(${ex}, ${ey})</td><td>${med}</td><td>${err}</td></tr>`;
+      }).join('');
+      const nextIdx = valSamples.length;
+      const btnCap = document.getElementById('btn-val-cap');
+      btnCap.textContent = nextIdx < VAL_TARGETS.length
+        ? `Capturar punto #${nextIdx + 1} (${VAL_TARGETS[nextIdx][0]}, ${VAL_TARGETS[nextIdx][1]})`
+        : '5/5 puntos capturados';
+      btnCap.disabled = nextIdx >= VAL_TARGETS.length;
+
+      if (valSamples.length > 0 && H) {
+        const ev = evaluateCalibration(H, valSamples.map((s) => ({ pixel: s.pixel, expectedCm: s.expectedCm })));
+        document.getElementById('val-summary').textContent =
+          `Mediana: ${ev.medianCm.toFixed(2)} cm · Máximo: ${ev.maxCm.toFixed(2)} cm · ${ev.pass ? 'CUMPLE (≤ 1,0 cm)' : 'REVISAR CALIBRACIÓN'}`;
+      } else {
+        document.getElementById('val-summary').textContent = 'Mediana: — · Máximo: — (meta ≤ 1,0 cm)';
+      }
+    }
+
+    document.getElementById('btn-val-cap').onclick = () => {
+      if (!H || !rawCenterPx || valSamples.length >= VAL_TARGETS.length) {
+        statusLine.className = 'status-line warn';
+        statusLine.textContent = 'Necesitas calibración activa y una ficha detectada (o toque manual) para capturar el punto.';
+        return;
+      }
+      const expectedCm = VAL_TARGETS[valSamples.length];
+      const measured = applyHomography(H, rawCenterPx[0], rawCenterPx[1]);
+      const errCm = Math.hypot(measured.x - expectedCm[0], measured.y - expectedCm[1]);
+      valSamples.push({ pixel: [...rawCenterPx], expectedCm, measured, errCm });
+      renderValTable();
+    };
+    document.getElementById('btn-val-reset').onclick = () => { valSamples = []; renderValTable(); };
+    document.getElementById('btn-val-export').onclick = () => {
+      const ev = H && valSamples.length
+        ? evaluateCalibration(H, valSamples.map((s) => ({ pixel: s.pixel, expectedCm: s.expectedCm })))
+        : null;
+      const out = {
+        schema: 'parallax.calibration.validation.v1',
+        calibration_id: calId,
+        board_cm: boardDims(),
+        samples: valSamples,
+        summary: ev,
+      };
+      const blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `parallax_validacion_${calId || 'mesa'}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    };
+
+    // --- Controles UI ---
+    document.getElementById('btn-cam-start').onclick = startCamera;
+    document.getElementById('btn-cam-stop').onclick = stopCamera;
+    document.getElementById('btn-mirror').onclick = () => {
+      mirrorVideo = !mirrorVideo;
+      const b = document.getElementById('btn-mirror');
+      b.setAttribute('aria-pressed', String(mirrorVideo));
+      b.textContent = mirrorVideo ? 'Espejo: ON' : 'Espejo: OFF';
+    };
+    document.getElementById('sel-vmode').onchange = (e) => { visualMode = e.target.value; };
+    document.getElementById('btn-escape-natural').onclick = () => {
+      visualMode = 'natural';
+      document.getElementById('sel-vmode').value = 'natural';
+    };
+    document.getElementById('s-dr').oninput = (e) => {
+      drIntensity = Number(e.target.value) / 100;
+      document.getElementById('v-dr').textContent = e.target.value + '%';
+    };
+
+    document.getElementById('btn-cal-4').onclick = () => {
+      calPixels = [];
+      calStep = 0;
+      statusLine.className = 'status-line warn';
+      statusLine.textContent = cornerLabels()[0];
+    };
+    document.getElementById('btn-cal-quick').onclick = quickCalibrate;
+    document.getElementById('btn-cal-clear').onclick = () => {
+      calStep = -1; calPixels = []; H = null; Hinv = null; calId = null;
+      document.getElementById('cal-status').textContent = 'Calibración limpiada.';
+    };
+
+    document.querySelectorAll('#color-btns button').forEach((b) => {
+      b.onclick = () => {
+        const key = b.dataset.color;
+        hsvCfg = { ...COLOR_PRESETS[key] };
+        document.getElementById('s-htol').value = hsvCfg.hTol;
+        document.getElementById('v-htol').textContent = hsvCfg.hTol + '°';
+        document.getElementById('s-smin').value = hsvCfg.sMin;
+        document.getElementById('v-smin').textContent = hsvCfg.sMin.toFixed(2);
+        document.querySelectorAll('#color-btns button').forEach((btn) => btn.setAttribute('aria-pressed', String(btn === b)));
+      };
+    });
+
+    document.getElementById('btn-sample').onclick = () => {
+      samplingColor = !samplingColor;
+      document.getElementById('btn-sample').setAttribute('aria-pressed', String(samplingColor));
+      if (samplingColor) {
+        statusLine.className = 'status-line warn';
+        statusLine.textContent = 'Toca o haz clic sobre tu ficha física en el video para calibrar su color HSV.';
+      }
+    };
+    document.getElementById('btn-manual').onclick = () => {
+      manualMode = !manualMode;
+      const b = document.getElementById('btn-manual');
+      b.setAttribute('aria-pressed', String(manualMode));
+      b.textContent = manualMode ? 'Modo toque manual: ON' : 'Modo toque manual';
+      if (manualMode && !H) quickCalibrate();
+    };
+
+    document.getElementById('s-htol').oninput = (e) => {
+      hsvCfg.hTol = Number(e.target.value);
+      document.getElementById('v-htol').textContent = hsvCfg.hTol + '°';
+    };
+    document.getElementById('s-smin').oninput = (e) => {
+      hsvCfg.sMin = Number(e.target.value);
+      document.getElementById('v-smin').textContent = hsvCfg.sMin.toFixed(2);
+    };
+
+    document.getElementById('btn-elbow').onclick = () => { useElbowUp = !useElbowUp; };
+    document.getElementById('btn-ghost').onclick = () => {
+      showGhost = !showGhost;
+      const b = document.getElementById('btn-ghost');
+      b.setAttribute('aria-pressed', String(showGhost));
+      b.textContent = showGhost ? 'Comparar A+B: ON' : 'Comparar A+B: OFF';
+    };
+    function syncLen(l1, l2) {
+      L1 = l1; L2 = l2;
+      document.getElementById('s-l1').value = l1;
+      document.getElementById('s-l2').value = l2;
+      document.getElementById('v-l1').textContent = l1 + ' cm';
+      document.getElementById('v-l2').textContent = l2 + ' cm';
+    }
+    document.getElementById('s-l1').oninput = (e) => syncLen(Number(e.target.value), L2);
+    document.getElementById('s-l2').oninput = (e) => syncLen(L1, Number(e.target.value));
+    document.querySelectorAll('button[data-len]').forEach((b) => {
+      b.onclick = () => {
+        const [a, c] = b.dataset.len.split(',').map(Number);
+        syncLen(a, c);
+      };
+    });
+
+    window.addEventListener('pagehide', () => { stopCamera(); if (rafId) cancelAnimationFrame(rafId); });
+    window.addEventListener('beforeunload', () => { stopCamera(); if (rafId) cancelAnimationFrame(rafId); });
+
+    renderValTable();
+    rafId = requestAnimationFrame(renderLoop);
+  </script>
+</body>
+</html>

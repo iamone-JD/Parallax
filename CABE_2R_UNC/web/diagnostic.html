@@ -1,0 +1,998 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Parallax PV-00.1 · Diagnóstico técnico en Safari (cámara, WebGL 2, shaders, sensores, MediaPipe y exportación JSON).">
+  <meta name="theme-color" content="#071525">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
+  <title>Parallax • Diagnóstico PV-00.1</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: auto;
+      max-width: 1120px;
+      padding: 0 4vw 44px;
+      background: #06101b;
+      color: #dff4ff;
+      font: 15px/1.45 system-ui, -apple-system, sans-serif;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 18px 0;
+      border-bottom: 1px solid rgba(34, 211, 238, 0.25);
+    }
+    header b { font-size: 20px; letter-spacing: 0.4px; }
+    .nav-links { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav-links a {
+      text-decoration: none;
+      color: #7fe6f8;
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      background: rgba(7, 20, 34, 0.85);
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .warn-banner {
+      background: rgba(251, 191, 36, 0.12);
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      color: #fde68a;
+      border-radius: 12px;
+      padding: 10px 13px;
+      margin: 14px 0;
+      font-size: 13px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      margin-top: 14px;
+    }
+    @media (min-width: 880px) {
+      .grid { grid-template-columns: 1.15fr 1fr; align-items: start; }
+    }
+    .card {
+      background: rgba(10, 24, 39, 0.92);
+      border: 1px solid rgba(34, 211, 238, 0.25);
+      border-radius: 16px;
+      padding: 14px;
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font: 700 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: #22d3ee;
+    }
+    .viewport {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #020810;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid rgba(34, 211, 238, 0.25);
+    }
+    .viewport canvas { width: 100%; height: 100%; display: block; }
+    .viewport video { display: none; }
+    .vp-badge {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      background: rgba(4, 11, 20, 0.8);
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      padding: 4px 8px;
+      border-radius: 8px;
+      font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #a5f3fc;
+    }
+    .vp-badge.frozen { color: #fca5a5; border-color: #f87171; }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .m {
+      background: rgba(34, 211, 238, 0.06);
+      border: 1px solid rgba(34, 211, 238, 0.2);
+      border-radius: 10px;
+      padding: 7px 9px;
+    }
+    .m span {
+      display: block;
+      font: 600 10px ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #7eb8cf;
+      text-transform: uppercase;
+    }
+    .m strong {
+      font: 700 14px ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #effbff;
+    }
+    .fields {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 8px;
+    }
+    label.f {
+      display: block;
+      font-size: 12px;
+      color: #8cc2d6;
+    }
+    label.f input, label.f select {
+      margin-top: 3px;
+      width: 100%;
+      padding: 7px 9px;
+      border-radius: 8px;
+      border: 1px solid rgba(34, 211, 238, 0.3);
+      background: #061321;
+      color: #dff4ff;
+      font: inherit;
+      font-size: 13.5px;
+    }
+    .btns {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-top: 10px;
+    }
+    button {
+      font: 600 13px system-ui, -apple-system, sans-serif;
+      color: #dff4ff;
+      background: rgba(34, 211, 238, 0.12);
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      border-radius: 10px;
+      padding: 8px 11px;
+      cursor: pointer;
+    }
+    button:hover { border-color: #22d3ee; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button[aria-pressed="true"], .btn-accent {
+      background: #22d3ee;
+      border-color: #22d3ee;
+      color: #031522;
+    }
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.16);
+      border-color: rgba(248, 113, 113, 0.55);
+      color: #fecaca;
+    }
+    .log-list {
+      margin: 10px 0 0;
+      padding: 0;
+      list-style: none;
+      max-height: 150px;
+      overflow-y: auto;
+      font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #a5d8ea;
+    }
+    .log-list li { padding: 3px 0; border-bottom: 1px solid rgba(34, 211, 238, 0.1); }
+    .log-list li.err { color: #fca5a5; }
+    pre.json-out {
+      margin: 10px 0 0;
+      padding: 10px;
+      border-radius: 10px;
+      background: #030a12;
+      border: 1px solid rgba(34, 211, 238, 0.2);
+      max-height: 260px;
+      overflow: auto;
+      font: 11.5px/1.38 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #bae6fd;
+    }
+    .small-note { font-size: 12px; color: #7eb8cf; margin: 6px 0 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <b>Parallax // PV-00.1 Diagnóstico</b>
+    <nav class="nav-links">
+      <a href="index.html">Prácticas 01–03</a>
+      <a href="holo.html">Holograma 3D</a>
+      <a href="mediated.html">Piloto Mesa (AR+DR)</a>
+    </nav>
+  </header>
+
+  <div class="warn-banner">
+    <b>Uso sobre mesa:</b> ejecuta las pruebas con el teléfono apoyado o en soporte, nunca cerca del rostro. Detén la prueba de inmediato ante calor excesivo, oscurecimiento térmico o hinchazón. El JSON exportado excluye video, audio y datos personales.
+  </div>
+
+  <div class="grid">
+    <!-- Columna izquierda: visor en vivo y métricas -->
+    <div style="display:grid;gap:14px">
+      <section class="card">
+        <h2>1. Vista en vivo (Cámara + Shader + Brazo 2R)</h2>
+        <div class="viewport" id="vp">
+          <video id="cam-video" playsinline muted></video>
+          <div class="vp-badge" id="vp-badge">LISTO · SIN CÁMARA</div>
+        </div>
+
+        <div class="btns">
+          <button type="button" id="btn-cam" class="btn-accent">Iniciar cámara</button>
+          <button type="button" id="btn-cam-stop" class="btn-danger" disabled>Detener cámara</button>
+          <button type="button" id="btn-sensors">Probar giroscopio / acelerómetro</button>
+          <button type="button" id="btn-hands">Probar manos (MediaPipe)</button>
+          <button type="button" id="btn-bloom" aria-pressed="false">Bloom: OFF (Lite)</button>
+          <button type="button" id="btn-split" aria-pressed="false">Vista dividida: OFF</button>
+        </div>
+
+        <div class="metrics">
+          <div class="m"><span>Render med.</span><strong id="out-rfps">—</strong></div>
+          <div class="m"><span>Captura FPS</span><strong id="out-cfps">—</strong></div>
+          <div class="m"><span>Análisis FPS</span><strong id="out-afps">—</strong></div>
+          <div class="m"><span>Latencia p50</span><strong id="out-p50">—</strong></div>
+          <div class="m"><span>Latencia p95</span><strong id="out-p95">—</strong></div>
+          <div class="m"><span>Pérdidas</span><strong id="out-loss">0</strong></div>
+          <div class="m"><span>WebGL 2</span><strong id="out-wgl">—</strong></div>
+          <div class="m"><span>Sensores</span><strong id="out-sens">—</strong></div>
+        </div>
+        <p class="small-note" id="cam-actual-note">Resolución efectiva: sin cámara activa. La vista dividida solo comprueba centrado y proporciones sobre mesa.</p>
+      </section>
+
+      <section class="card">
+        <h2>2. Benchmark por escenario (2 min / 10 min)</h2>
+        <div class="fields">
+          <label class="f">Modo de prueba
+            <select id="sel-mode">
+              <option value="natural">natural (video original)</option>
+              <option value="focus">focus (shader atenuación DR)</option>
+              <option value="arm">arm (video + brazo 2R)</option>
+              <option value="arm_hands">arm_hands (video + brazo + MediaPipe)</option>
+              <option value="split">split (pantalla dividida con cuadrícula)</option>
+            </select>
+          </label>
+          <label class="f">Duración
+            <select id="sel-dur">
+              <option value="15">15 s (prueba rápida)</option>
+              <option value="120" selected>120 s (2 minutos)</option>
+              <option value="600">600 s (10 minutos resistencia)</option>
+            </select>
+          </label>
+          <label class="f">Resolución solicitada
+            <select id="sel-res">
+              <option value="1280x720" selected>1280 × 720 @ 30 FPS</option>
+              <option value="640x480">640 × 480 @ 30 FPS</option>
+              <option value="640x360">640 × 360 @ 30 FPS</option>
+            </select>
+          </label>
+          <label class="f">Lente / Delegado manos
+            <select id="sel-lens">
+              <option value="environment:CPU" selected>Trasera · Manos CPU (Lite)</option>
+              <option value="environment:GPU">Trasera · Manos GPU</option>
+              <option value="user:CPU">Frontal · Manos CPU</option>
+              <option value="user:GPU">Frontal · Manos GPU</option>
+            </select>
+          </label>
+        </div>
+        <div class="btns">
+          <button type="button" id="btn-bench-start" class="btn-accent">Iniciar medición</button>
+          <button type="button" id="btn-bench-stop" class="btn-danger" disabled>Detener medición</button>
+          <button type="button" id="btn-save-rec">Guardar escenario</button>
+        </div>
+        <p class="small-note" id="bench-status">Sin medición en curso. Guarda un escenario por modo antes de exportar.</p>
+      </section>
+    </div>
+
+    <!-- Columna derecha: datos manuales + registro + exportación JSON -->
+    <div style="display:grid;gap:14px">
+      <section class="card">
+        <h2>3. Datos del equipo (sin fabricar valores)</h2>
+        <div class="fields">
+          <label class="f">Dispositivo
+            <input id="in-device" type="text" value="iPhone 8 Plus">
+          </label>
+          <label class="f">Almacenamiento (GB)
+            <input id="in-storage" type="number" min="16" value="256">
+          </label>
+          <label class="f">Versión exacta de iOS
+            <input id="in-ios" type="text" placeholder="Ej. 16.7.10">
+          </label>
+          <label class="f">Perfil
+            <select id="in-profile">
+              <option value="lite" selected>lite</option>
+              <option value="standard">standard</option>
+            </select>
+          </label>
+          <label class="f">Salud batería % (manual)
+            <input id="in-health" type="number" min="1" max="100" placeholder="null si no medida">
+          </label>
+          <label class="f">Carga inicial %
+            <input id="in-chg-start" type="number" min="0" max="100" placeholder="null">
+          </label>
+          <label class="f">Carga final %
+            <input id="in-chg-end" type="number" min="0" max="100" placeholder="null">
+          </label>
+          <label class="f">Aviso térmico observado
+            <select id="in-thermal">
+              <option value="null" selected>No evaluado (null)</option>
+              <option value="false">No (false)</option>
+              <option value="true">Sí (true)</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>4. Contrato parallax.diagnostic.v1 y exportación</h2>
+        <div class="btns" style="margin-top:0">
+          <button type="button" id="btn-export" class="btn-accent">Exportar JSON a Archivos</button>
+          <button type="button" id="btn-copy">Copiar JSON</button>
+          <button type="button" id="btn-clear-recs" class="btn-danger">Limpiar guardados</button>
+        </div>
+        <p class="small-note" id="rec-count">Escenarios guardados: 0 (se exporta el estado actual si hay 0 guardados).</p>
+        <pre class="json-out" id="json-preview"></pre>
+        <ul class="log-list" id="log-list" aria-label="Registro de eventos y errores"></ul>
+      </section>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { fk, solveIKGeneral, labToWorld } from './shared/kinematics.js';
+
+    const vp = document.getElementById('vp');
+    const video = document.getElementById('cam-video');
+    const vpBadge = document.getElementById('vp-badge');
+    const logList = document.getElementById('log-list');
+    const jsonPreview = document.getElementById('json-preview');
+
+    const errors = [];
+    const savedRecords = [];
+
+    function logEvent(msg, isErr = false) {
+      const li = document.createElement('li');
+      const ts = new Date().toTimeString().slice(0, 8);
+      li.textContent = `[${ts}] ${msg}`;
+      if (isErr) {
+        li.className = 'err';
+        errors.push({ time: ts, message: msg });
+      }
+      logList.prepend(li);
+      updatePreview();
+    }
+
+    // --- Estado medido (null hasta medir explícitamente) ---
+    const state = {
+      webgl2: null,
+      cameraActual: null,
+      orientationStatus: null,
+      motionStatus: null,
+      handsAvailable: null,
+      mode: 'natural',
+      bloomOn: false,
+      splitOn: false,
+      durationS: null,
+      renderFpsMedian: null,
+      captureFps: null,
+      analysisFps: null,
+      latencyP50: null,
+      latencyP95: null,
+      trackingLosses: 0,
+    };
+
+    // Comprobación inmediata de WebGL 2 y cinemática compartida
+    const probeCanvas = document.createElement('canvas');
+    const gl2 = probeCanvas.getContext('webgl2');
+    state.webgl2 = Boolean(gl2);
+    document.getElementById('out-wgl').textContent = state.webgl2 ? 'OK' : 'NO';
+    if (!state.webgl2) logEvent('WebGL 2 no disponible en este navegador', true);
+
+    // Validación rápida de contrato matemático 2R
+    try {
+      const check = solveIKGeneral(20, 20, 20, 20);
+      const p = fk(check.sol1.a, check.sol1.b, 20, 20);
+      if (Math.hypot(p.x - 20, p.y - 20) > 1e-4) throw new Error('IK check fuera de tolerancia');
+      logEvent('Motor cinemático 2R verificado (A/B exactos en (20, 20) cm)');
+    } catch (e) {
+      logEvent('Fallo en motor cinemático 2R: ' + e.message, true);
+    }
+
+    // --- Escena Three.js (video shader Natural/Focus + brazo 2R + cuadrícula dividida) ---
+    const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: 'default' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(vp.clientWidth || 640, vp.clientHeight || 360, false);
+    vp.prepend(renderer.domElement);
+
+    // Escena de fondo: plano full-screen con ShaderMaterial (Natural vs Focus DR)
+    const bgScene = new THREE.Scene();
+    const bgCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+    // Textura de respaldo sintética cuando la cámara aún no está encendida
+    const fallbackCanvas = document.createElement('canvas');
+    fallbackCanvas.width = 640;
+    fallbackCanvas.height = 360;
+    const fctx = fallbackCanvas.getContext('2d');
+    fctx.fillStyle = '#071525';
+    fctx.fillRect(0, 0, 640, 360);
+    fctx.strokeStyle = 'rgba(34,211,238,0.28)';
+    for (let x = 0; x <= 640; x += 40) { fctx.beginPath(); fctx.moveTo(x, 0); fctx.lineTo(x, 360); fctx.stroke(); }
+    for (let y = 0; y <= 360; y += 40) { fctx.beginPath(); fctx.moveTo(0, y); fctx.lineTo(640, y); fctx.stroke(); }
+    fctx.fillStyle = '#7eb8cf';
+    fctx.font = 'bold 18px monospace';
+    fctx.fillText('PATRÓN DE PRUEBA (SIN CÁMARA)', 155, 186);
+
+    const fallbackTex = new THREE.CanvasTexture(fallbackCanvas);
+    let videoTex = null;
+
+    const bgMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTex: { value: fallbackTex },
+        uFocus: { value: 0.0 },
+        uGrid: { value: 0.0 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uTex;
+        uniform float uFocus;
+        uniform float uGrid;
+        varying vec2 vUv;
+        void main() {
+          vec3 col = texture2D(uTex, vUv).rgb;
+          if (uFocus > 0.01) {
+            vec2 d = (vUv - vec2(0.5, 0.5)) * vec2(1.45, 1.85);
+            float mask = smoothstep(0.32, 0.72, length(d));
+            float luma = dot(col, vec3(0.299, 0.587, 0.114));
+            vec3 dim = vec3(luma * 0.32, luma * 0.38, luma * 0.45);
+            col = mix(col, dim, mask * uFocus);
+          }
+          if (uGrid > 0.5) {
+            vec2 g = abs(fract(vUv * vec2(12.0, 8.0) - 0.5) - 0.5) / fwidth(vUv * vec2(12.0, 8.0));
+            float line = 1.0 - min(min(g.x, g.y), 1.0);
+            float center = step(abs(vUv.x - 0.5), 0.004) + step(abs(vUv.y - 0.5), 0.005);
+            col = mix(col, vec3(0.13, 0.83, 0.93), clamp(line * 0.45 + center * 0.7, 0.0, 0.85));
+          }
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+      depthTest: false,
+      depthWrite: false,
+    });
+    bgScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), bgMat));
+
+    // Escena 3D del brazo 2R en metros reales
+    const armScene = new THREE.Scene();
+    const armCam = new THREE.PerspectiveCamera(45, 16 / 9, 0.02, 10);
+    armCam.position.set(0.24, 0.48, 0.36);
+    armCam.lookAt(0.18, 0.04, -0.10);
+    armScene.add(new THREE.HemisphereLight(0x99f0ff, 0x0b1c2e, 1.0));
+    const dl = new THREE.DirectionalLight(0xffffff, 1.0);
+    dl.position.set(0.5, 1.0, 0.6);
+    armScene.add(dl);
+
+    const workspaceRoot = new THREE.Group();
+    armScene.add(workspaceRoot);
+    const l1Pivot = new THREE.Group();
+    l1Pivot.position.set(...labToWorld(0, 0, 6));
+    const l1Mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.20, 0.024, 0.028),
+      new THREE.MeshStandardMaterial({ color: 0x0fc7a3, emissive: 0x064c40, emissiveIntensity: 0.4 }),
+    );
+    l1Mesh.position.x = 0.10;
+    l1Pivot.add(l1Mesh);
+
+    const l2Pivot = new THREE.Group();
+    l2Pivot.position.set(0.20, 0.036, 0);
+    const l2Mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.20, 0.024, 0.028),
+      new THREE.MeshStandardMaterial({ color: 0xff6a1a, emissive: 0x5c2004, emissiveIntensity: 0.4 }),
+    );
+    l2Mesh.position.x = 0.10;
+    l2Pivot.add(l2Mesh);
+    l1Pivot.add(l2Pivot);
+    workspaceRoot.add(l1Pivot);
+
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(armScene, armCam));
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(640, 360), 0.45, 0.4, 0.35);
+    composer.addPass(bloomPass);
+
+    // --- Cámara ---
+    let camStream = null;
+    let lastVideoTime = -1;
+    let lastVideoAdvanceAt = 0;
+    let captureTimestamps = [];
+
+    function parseRequestedCam() {
+      const [w, h] = document.getElementById('sel-res').value.split('x').map(Number);
+      const [facingMode, delegate] = document.getElementById('sel-lens').value.split(':');
+      return { width: w, height: h, fps: 30, facingMode, delegate };
+    }
+
+    async function startCamera() {
+      stopCamera();
+      const req = parseRequestedCam();
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        logEvent('API mediaDevices.getUserMedia ausente (se requiere HTTPS)', true);
+        return;
+      }
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: req.facingMode },
+            width: { ideal: req.width },
+            height: { ideal: req.height },
+            frameRate: { ideal: req.fps },
+          },
+          audio: false,
+        });
+        video.srcObject = camStream;
+        await video.play();
+        const track = camStream.getVideoTracks()[0];
+        const s = track.getSettings ? track.getSettings() : {};
+        state.cameraActual = {
+          width: s.width || video.videoWidth || null,
+          height: s.height || video.videoHeight || null,
+          fps: s.frameRate ? Math.round(s.frameRate * 10) / 10 : null,
+          facingMode: s.facingMode || req.facingMode,
+        };
+        if (videoTex) videoTex.dispose();
+        videoTex = new THREE.VideoTexture(video);
+        videoTex.colorSpace = THREE.SRGBColorSpace;
+        bgMat.uniforms.uTex.value = videoTex;
+        lastVideoTime = -1;
+        lastVideoAdvanceAt = performance.now();
+        captureTimestamps = [];
+        document.getElementById('btn-cam-stop').disabled = false;
+        document.getElementById('cam-actual-note').textContent =
+          `Cámara activa: ${state.cameraActual.width}×${state.cameraActual.height} @ ${state.cameraActual.fps ?? '?'} FPS (${state.cameraActual.facingMode}).`;
+        vpBadge.textContent = `CÁMARA ${state.cameraActual.width}×${state.cameraActual.height}`;
+        vpBadge.classList.remove('frozen');
+        logEvent(`Cámara iniciada: ${state.cameraActual.width}×${state.cameraActual.height} @ ${state.cameraActual.fps ?? '?'} FPS`);
+      } catch (err) {
+        const kind = err.name === 'NotAllowedError' ? 'Permiso denegado' : err.name || 'Error';
+        logEvent(`Cámara falló (${kind}): ${err.message}`, true);
+      }
+    }
+
+    function stopCamera() {
+      if (camStream) {
+        camStream.getTracks().forEach((t) => t.stop());
+        camStream = null;
+      }
+      video.srcObject = null;
+      if (videoTex) {
+        videoTex.dispose();
+        videoTex = null;
+      }
+      bgMat.uniforms.uTex.value = fallbackTex;
+      document.getElementById('btn-cam-stop').disabled = true;
+      vpBadge.textContent = 'CÁMARA DETENIDA';
+      vpBadge.classList.remove('frozen');
+    }
+
+    // --- Sensores (Giroscopio y Acelerómetro con requestPermission para Safari iOS) ---
+    let orientCount = 0;
+    let motionCount = 0;
+    let lastAlpha = null;
+    let lastAccX = null;
+    let orientChanged = false;
+    let motionChanged = false;
+
+    function onOrient(ev) {
+      if (ev.alpha === null && ev.beta === null && ev.gamma === null) return;
+      orientCount++;
+      if (lastAlpha !== null && Math.abs(ev.alpha - lastAlpha) > 0.05) orientChanged = true;
+      lastAlpha = ev.alpha;
+    }
+    function onMotion(ev) {
+      const a = ev.accelerationIncludingGravity || ev.acceleration;
+      if (!a || a.x === null) return;
+      motionCount++;
+      if (lastAccX !== null && Math.abs(a.x - lastAccX) > 0.02) motionChanged = true;
+      lastAccX = a.x;
+    }
+
+    async function testSensors() {
+      orientCount = 0; motionCount = 0; orientChanged = false; motionChanged = false;
+      window.removeEventListener('deviceorientation', onOrient);
+      window.removeEventListener('devicemotion', onMotion);
+
+      if (typeof DeviceOrientationEvent === 'undefined') {
+        state.orientationStatus = 'api_absent';
+      } else if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+          const perm = await DeviceOrientationEvent.requestPermission();
+          if (perm !== 'granted') state.orientationStatus = 'permission_denied';
+          else window.addEventListener('deviceorientation', onOrient);
+        } catch (e) {
+          state.orientationStatus = 'error';
+          logEvent('Error permiso DeviceOrientation: ' + e.message, true);
+        }
+      } else {
+        window.addEventListener('deviceorientation', onOrient);
+      }
+
+      if (typeof DeviceMotionEvent === 'undefined') {
+        state.motionStatus = 'api_absent';
+      } else if (typeof DeviceMotionEvent.requestPermission === 'function') {
+        try {
+          const perm = await DeviceMotionEvent.requestPermission();
+          if (perm !== 'granted') state.motionStatus = 'permission_denied';
+          else window.addEventListener('devicemotion', onMotion);
+        } catch (e) {
+          state.motionStatus = 'error';
+          logEvent('Error permiso DeviceMotion: ' + e.message, true);
+        }
+      } else {
+        window.addEventListener('devicemotion', onMotion);
+      }
+
+      logEvent('Mueve o gira el teléfono 2 segundos para verificar sensores…');
+      setTimeout(() => {
+        if (state.orientationStatus === null || state.orientationStatus === 'ok' || state.orientationStatus === 'no_change') {
+          state.orientationStatus = orientCount === 0 ? 'no_events' : (orientChanged ? 'ok' : 'no_change');
+        }
+        if (state.motionStatus === null || state.motionStatus === 'ok' || state.motionStatus === 'no_change') {
+          state.motionStatus = motionCount === 0 ? 'no_events' : (motionChanged ? 'ok' : 'no_change');
+        }
+        document.getElementById('out-sens').textContent = `${state.orientationStatus}/${state.motionStatus}`;
+        logEvent(`Sensores: orient=${state.orientationStatus} (${orientCount}), motion=${state.motionStatus} (${motionCount})`);
+        updatePreview();
+      }, 2200);
+    }
+
+    // --- MediaPipe Hands opcional (CPU / GPU) ---
+    let handLandmarker = null;
+    let handsActive = false;
+    let handsDelegateLoaded = null;
+    let lastHandPresent = false;
+    let analysisTimes = [];
+
+    async function toggleHands() {
+      if (handsActive) {
+        handsActive = false;
+        document.getElementById('btn-hands').setAttribute('aria-pressed', 'false');
+        document.getElementById('btn-hands').textContent = 'Probar manos (MediaPipe)';
+        return;
+      }
+      const { delegate } = parseRequestedCam();
+      const btn = document.getElementById('btn-hands');
+      btn.disabled = true;
+      btn.textContent = `Cargando MediaPipe (${delegate})…`;
+      try {
+        if (!handLandmarker || handsDelegateLoaded !== delegate) {
+          if (handLandmarker && handLandmarker.close) handLandmarker.close();
+          const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
+          const fileset = await vision.FilesetResolver.forVisionTasks(
+            'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm',
+          );
+          handLandmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+            baseOptions: {
+              modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+              delegate,
+            },
+            runningMode: 'VIDEO',
+            numHands: 1,
+          });
+          handsDelegateLoaded = delegate;
+        }
+        state.handsAvailable = true;
+        handsActive = true;
+        btn.setAttribute('aria-pressed', 'true');
+        btn.textContent = `Manos ON (${delegate})`;
+        logEvent(`MediaPipe Hand Landmarker listo (${delegate})`);
+      } catch (err) {
+        state.handsAvailable = false;
+        handsActive = false;
+        btn.textContent = 'Manos falló (ver log)';
+        logEvent(`MediaPipe (${delegate}) falló: ${err.message}`, true);
+      } finally {
+        btn.disabled = false;
+        updatePreview();
+      }
+    }
+
+    // --- Benchmark y percentiles ---
+    let benchRunning = false;
+    let benchStart = 0;
+    let benchTargetS = 120;
+    let frameDeltas = [];
+    let latencies = [];
+    let lastFrameTs = 0;
+    let lastAnalysisAt = 0;
+
+    function percentile(arr, p) {
+      if (!arr.length) return null;
+      const s = [...arr].sort((a, b) => a - b);
+      const idx = Math.min(s.length - 1, Math.floor((p / 100) * (s.length - 1)));
+      return Math.round(s[idx] * 10) / 10;
+    }
+
+    function startBenchmark() {
+      state.mode = document.getElementById('sel-mode').value;
+      benchTargetS = Number(document.getElementById('sel-dur').value);
+      state.splitOn = state.mode === 'split';
+      document.getElementById('btn-split').setAttribute('aria-pressed', String(state.splitOn));
+      document.getElementById('btn-split').textContent = state.splitOn ? 'Vista dividida: ON' : 'Vista dividida: OFF';
+
+      frameDeltas = [];
+      latencies = [];
+      captureTimestamps = [];
+      analysisTimes = [];
+      state.trackingLosses = 0;
+      benchStart = performance.now();
+      benchRunning = true;
+      document.getElementById('btn-bench-start').disabled = true;
+      document.getElementById('btn-bench-stop').disabled = false;
+      logEvent(`Benchmark iniciado: modo=${state.mode}, duración=${benchTargetS}s`);
+    }
+
+    function stopBenchmark(completed = false) {
+      if (!benchRunning) return;
+      benchRunning = false;
+      const elapsedS = Math.round(((performance.now() - benchStart) / 1000) * 10) / 10;
+      state.durationS = elapsedS;
+      const fpsSamples = frameDeltas.filter((d) => d > 0).map((d) => 1000 / d);
+      state.renderFpsMedian = percentile(fpsSamples, 50);
+      state.captureFps = captureTimestamps.length > 1
+        ? Math.round(((captureTimestamps.length - 1) / ((captureTimestamps[captureTimestamps.length - 1] - captureTimestamps[0]) / 1000)) * 10) / 10
+        : null;
+      state.analysisFps = analysisTimes.length > 1
+        ? Math.round(((analysisTimes.length - 1) / ((analysisTimes[analysisTimes.length - 1] - analysisTimes[0]) / 1000)) * 10) / 10
+        : null;
+      state.latencyP50 = percentile(latencies, 50);
+      state.latencyP95 = percentile(latencies, 95);
+
+      document.getElementById('btn-bench-start').disabled = false;
+      document.getElementById('btn-bench-stop').disabled = true;
+      document.getElementById('bench-status').textContent =
+        `${completed ? 'Medición completada' : 'Medición detenida'} (${elapsedS}s · ${state.mode}). Pulsa "Guardar escenario".`;
+      logEvent(`Benchmark finalizado (${elapsedS}s): render=${state.renderFpsMedian ?? '—'} FPS, p95=${state.latencyP95 ?? '—'} ms`);
+      updatePreview();
+    }
+
+    function readNumOrNull(id) {
+      const v = document.getElementById(id).value.trim();
+      return v === '' ? null : Number(v);
+    }
+
+    function buildRecord() {
+      const req = parseRequestedCam();
+      const thermalRaw = document.getElementById('in-thermal').value;
+      return {
+        schema: 'parallax.diagnostic.v1',
+        device: document.getElementById('in-device').value.trim() || 'Desconocido',
+        storage_gb: readNumOrNull('in-storage'),
+        ios_version: document.getElementById('in-ios').value.trim() || null,
+        battery_health_pct_manual: readNumOrNull('in-health'),
+        profile: document.getElementById('in-profile').value,
+        mode: document.getElementById('sel-mode').value,
+        camera_requested: { width: req.width, height: req.height, fps: req.fps },
+        camera_actual: state.cameraActual,
+        webgl2: state.webgl2,
+        orientation_events: state.orientationStatus,
+        motion_events: state.motionStatus,
+        hands_available: state.handsAvailable,
+        duration_s: state.durationS,
+        render_fps_median: state.renderFpsMedian,
+        capture_fps: state.captureFps,
+        analysis_fps: state.analysisFps,
+        latency_ms_p50: state.latencyP50,
+        latency_ms_p95: state.latencyP95,
+        tracking_losses: state.trackingLosses,
+        charge_start_pct: readNumOrNull('in-chg-start'),
+        charge_end_pct: readNumOrNull('in-chg-end'),
+        thermal_warning_observed: thermalRaw === 'null' ? null : thermalRaw === 'true',
+        errors: [...errors],
+      };
+    }
+
+    function updatePreview() {
+      const payload = savedRecords.length > 0 ? savedRecords : buildRecord();
+      jsonPreview.textContent = JSON.stringify(payload, null, 2);
+      document.getElementById('rec-count').textContent =
+        `Escenarios guardados: ${savedRecords.length} (${savedRecords.length ? 'se exportarán todos' : 'se exportará el estado actual'}).`;
+    }
+
+    // --- Bucle de render y medición ---
+    let rafId = null;
+    function tick(now) {
+      rafId = requestAnimationFrame(tick);
+      const t0 = performance.now();
+      const dt = lastFrameTs ? now - lastFrameTs : 16.6;
+      lastFrameTs = now;
+
+      // Detectar avance de cámara y cuadro congelado (> 2.5s sin nuevo frame)
+      if (camStream && video.readyState >= 2) {
+        if (video.currentTime !== lastVideoTime) {
+          lastVideoTime = video.currentTime;
+          lastVideoAdvanceAt = t0;
+          captureTimestamps.push(t0);
+          if (captureTimestamps.length > 180) captureTimestamps.shift();
+          vpBadge.classList.remove('frozen');
+        } else if (t0 - lastVideoAdvanceAt > 2500) {
+          vpBadge.textContent = '⚠ CUADRO CONGELADO · NO USAR EN VIVO';
+          vpBadge.classList.add('frozen');
+        }
+      }
+
+      const activeMode = document.getElementById('sel-mode').value;
+      const showArm = activeMode === 'arm' || activeMode === 'arm_hands';
+      bgMat.uniforms.uFocus.value = activeMode === 'focus' ? 0.88 : 0.0;
+      bgMat.uniforms.uGrid.value = state.splitOn ? 1.0 : 0.0;
+
+      // Análisis de manos a máx. ~15 FPS en perfil Lite
+      if (handsActive && handLandmarker && camStream && video.readyState >= 2 && (t0 - lastAnalysisAt) >= 65) {
+        lastAnalysisAt = t0;
+        const res = handLandmarker.detectForVideo(video, t0);
+        analysisTimes.push(t0);
+        if (analysisTimes.length > 120) analysisTimes.shift();
+        const hasHand = Boolean(res.landmarks && res.landmarks.length > 0);
+        if (lastHandPresent && !hasHand) state.trackingLosses++;
+        lastHandPresent = hasHand;
+      }
+
+      // Animación suave del brazo 2R
+      const ang = (now * 0.0012) % (Math.PI * 2);
+      const tx = 18 + 8 * Math.cos(ang);
+      const ty = 12 + 7 * Math.sin(ang);
+      const ik = solveIKGeneral(tx, ty, 20, 20);
+      l1Pivot.rotation.y = (ik.sol1.a * Math.PI) / 180;
+      l2Pivot.rotation.y = (ik.sol1.b * Math.PI) / 180;
+
+      const w = renderer.domElement.width / renderer.getPixelRatio();
+      const h = renderer.domElement.height / renderer.getPixelRatio();
+      renderer.autoClear = false;
+      renderer.clear();
+
+      if (state.splitOn) {
+        const half = Math.floor(w / 2);
+        for (let eye = 0; eye < 2; eye++) {
+          renderer.setViewport(eye * half, 0, half, h);
+          renderer.setScissor(eye * half, 0, half, h);
+          renderer.setScissorTest(true);
+          renderer.render(bgScene, bgCam);
+          if (showArm) {
+            armCam.aspect = half / h;
+            armCam.updateProjectionMatrix();
+            renderer.clearDepth();
+            renderer.render(armScene, armCam);
+          }
+        }
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, w, h);
+      } else {
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, w, h);
+        renderer.render(bgScene, bgCam);
+        if (showArm) {
+          armCam.aspect = w / h;
+          armCam.updateProjectionMatrix();
+          renderer.clearDepth();
+          if (state.bloomOn) composer.render();
+          else renderer.render(armScene, armCam);
+        }
+      }
+
+      const workMs = performance.now() - t0;
+      frameDeltas.push(dt);
+      latencies.push(workMs);
+      if (frameDeltas.length > 240 && !benchRunning) { frameDeltas.shift(); latencies.shift(); }
+
+      if (benchRunning) {
+        const elapsed = (performance.now() - benchStart) / 1000;
+        const left = Math.max(0, Math.ceil(benchTargetS - elapsed));
+        document.getElementById('bench-status').textContent =
+          `Midiendo ${state.mode}… ${Math.floor(elapsed)}s / ${benchTargetS}s (restan ${left}s)`;
+        if (elapsed >= benchTargetS) stopBenchmark(true);
+      }
+
+      if (frameDeltas.length % 15 === 0) {
+        const fpsNow = percentile(frameDeltas.slice(-60).map((d) => 1000 / Math.max(1, d)), 50);
+        document.getElementById('out-rfps').textContent = fpsNow ? fpsNow.toFixed(1) : '—';
+        const cfps = captureTimestamps.length > 2
+          ? ((captureTimestamps.length - 1) / ((captureTimestamps[captureTimestamps.length - 1] - captureTimestamps[0]) / 1000)).toFixed(1)
+          : '—';
+        document.getElementById('out-cfps').textContent = cfps;
+        const afps = analysisTimes.length > 2
+          ? ((analysisTimes.length - 1) / ((analysisTimes[analysisTimes.length - 1] - analysisTimes[0]) / 1000)).toFixed(1)
+          : '—';
+        document.getElementById('out-afps').textContent = afps;
+        document.getElementById('out-p50').textContent = (percentile(latencies.slice(-60), 50) ?? '—') + ' ms';
+        document.getElementById('out-p95').textContent = (percentile(latencies.slice(-60), 95) ?? '—') + ' ms';
+        document.getElementById('out-loss').textContent = String(state.trackingLosses);
+      }
+    }
+
+    // --- Eventos UI y limpieza segura ---
+    document.getElementById('btn-cam').onclick = startCamera;
+    document.getElementById('btn-cam-stop').onclick = stopCamera;
+    document.getElementById('btn-sensors').onclick = testSensors;
+    document.getElementById('btn-hands').onclick = toggleHands;
+    document.getElementById('btn-bloom').onclick = () => {
+      state.bloomOn = !state.bloomOn;
+      const b = document.getElementById('btn-bloom');
+      b.setAttribute('aria-pressed', String(state.bloomOn));
+      b.textContent = state.bloomOn ? 'Bloom: ON' : 'Bloom: OFF (Lite)';
+    };
+    document.getElementById('btn-split').onclick = () => {
+      state.splitOn = !state.splitOn;
+      const b = document.getElementById('btn-split');
+      b.setAttribute('aria-pressed', String(state.splitOn));
+      b.textContent = state.splitOn ? 'Vista dividida: ON' : 'Vista dividida: OFF';
+    };
+    document.getElementById('btn-bench-start').onclick = startBenchmark;
+    document.getElementById('btn-bench-stop').onclick = () => stopBenchmark(false);
+    document.getElementById('btn-save-rec').onclick = () => {
+      savedRecords.push(buildRecord());
+      logEvent(`Escenario #${savedRecords.length} guardado (${document.getElementById('sel-mode').value})`);
+    };
+    document.getElementById('btn-clear-recs').onclick = () => {
+      savedRecords.length = 0;
+      errors.length = 0;
+      logEvent('Escenarios guardados limpiados');
+    };
+    document.getElementById('btn-export').onclick = () => {
+      const payload = savedRecords.length > 0 ? savedRecords : buildRecord();
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `parallax_diagnostic_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      logEvent('JSON exportado a Archivos');
+    };
+    document.getElementById('btn-copy').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(jsonPreview.textContent);
+        logEvent('JSON copiado al portapapeles');
+      } catch {
+        logEvent('No se pudo copiar automáticamente; usa Exportar JSON', true);
+      }
+    };
+
+    for (const id of ['in-device', 'in-storage', 'in-ios', 'in-profile', 'in-health', 'in-chg-start', 'in-chg-end', 'in-thermal', 'sel-mode', 'sel-res']) {
+      document.getElementById(id).addEventListener('change', updatePreview);
+    }
+
+    function cleanup() {
+      stopBenchmark(false);
+      stopCamera();
+      handsActive = false;
+      if (handLandmarker && handLandmarker.close) {
+        try { handLandmarker.close(); } catch {}
+      }
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener('deviceorientation', onOrient);
+      window.removeEventListener('devicemotion', onMotion);
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) logEvent('App pasó a segundo plano (verifica recuperación al volver)');
+      else logEvent('App regresó de segundo plano');
+    });
+    window.addEventListener('orientationchange', () => {
+      setTimeout(() => {
+        renderer.setSize(vp.clientWidth || 640, vp.clientHeight || 360, false);
+        logEvent(`Cambio de orientación (${window.innerWidth}×${window.innerHeight})`);
+      }, 250);
+    });
+    window.addEventListener('pagehide', cleanup);
+    window.addEventListener('beforeunload', cleanup);
+
+    updatePreview();
+    rafId = requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
