@@ -66,6 +66,7 @@ flowchart LR
 ├── README.md                        # Documentación general del repositorio
 ├── .github/workflows/ci-pages.yml   # CI (main, dev, feat/**) + GitHub Pages
 ├── tests/verificar.mjs              # 12 pruebas automatizadas de lógica, CV y contratos
+├── hardware/PV-00/                  # Evidencia real de diagnóstico (iPhone 8 Plus JSON)
 ├── CABE_2R_UNC.zip                  # Paquete distribuible completo (excluye models/)
 └── CABE_2R_UNC/
     ├── generar.py                   # Generador glTF 2.0 (.glb)
@@ -104,5 +105,5 @@ flowchart LR
 | **Fase B (WebXR + Hand Tracking)** | Completada | Sesión `immersive-ar` en `holo.html` con passthrough transparente, retícula `hit-test` para anclar sobre mesa, DOM Overlay y detección de manos `XRHand` (*pinch-to-grab* en gafas MR/RA). |
 | **Fase C (Gestos con webcam + Bloom)** | Completada | Control por manos en el aire sin gafas usando MediaPipe Hand Landmarker 100% local (vista PIP espejo, 21 puntos, pellizco con histéresis) + efecto neón `UnrealBloomPass` conmutable en `holo.html`. |
 | **Fase D (Pulido Stark + Trayectorias + PWA)** | Completada | HUD colapsable, arcos luminosos 3D de $\theta_1$/$\theta_2$, trayectorias automáticas (`Círculo`, `Cuadrado`, `Línea`, `∞`), cursor de mano abierta + gesto ✌️ para invertir codo, mini-evaluación conectada a `registro.csv` y soporte PWA (`favicon.svg` + `manifest.webmanifest`). |
-| **Primera Entrega (PV-00.1 + PV-00.4)** | Completada | Diagnóstico `web/diagnostic.html` (`parallax.diagnostic.v1` listo para Safari iPhone 8 Plus) y piloto de mesa `web/mediated.html` (`shared/kinematics.js`, `mediated/homography.js`, `mediated/hsv.js`, Natural/Focus DR, validación 5 puntos ≤ 1 cm y 12 pruebas automatizadas). |
-| **Siguiente (Validación física + PV-01)** | Pendiente | Ejecutar `diagnostic.html` en iPhone 8 Plus (exportar JSON), validar error ≤ 1 cm en tablero físico con webcam, y decidir batería/óptica antes de gastos. |
+| **Primera Entrega (PV-00.1 + PV-00.4)** | Validada en 8 Plus | Evidencia real en `hardware/PV-00/diagnostico_iphone8plus_2026-12-18.json` (iPhone 8 Plus iOS 16.7.16, batería 100%): `natural` 35.7 FPS, `focus` 31.3 FPS, `arm` 30.3 FPS, `split` 29.4 FPS (p95 ≤ 4 ms, 0 errores); MediaPipe CPU descartado en perfil Lite (6.3 FPS, p95 202 ms). Corregida preservación de aspecto `720×1280` ↔ `1280×720` y Focus DR compatible con Safari iOS 16. |
+| **Siguiente (Validación 10 min + Ficha física)** | En progreso | Corrida térmica/batería de 10 min en 8 Plus (`charge_end_pct`, `thermal_warning_observed`) y validación de 5 puntos (≤ 1 cm) con ficha física en `web/mediated.html`. |

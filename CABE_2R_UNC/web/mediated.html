@@ -64,6 +64,8 @@
     .stage-box {
       position: relative;
       width: 100%;
+      max-height: 74vh;
+      margin: 0 auto;
       aspect-ratio: 16 / 9;
       background: #020810;
       border-radius: 14px;
@@ -386,6 +388,7 @@
     import { computeHomography, applyHomography, invertHomography, evaluateCalibration, pointInQuad } from './mediated/homography.js';
     import { COLOR_PRESETS, sampleColorAt, detectTokenHSV } from './mediated/hsv.js';
 
+    const stageBox = document.querySelector('.stage-box');
     const video = document.getElementById('cam-video');
     const canvas = document.getElementById('stage-canvas');
     const ctx = canvas.getContext('2d');
@@ -398,11 +401,13 @@
     analysisCanvas.height = 180;
     const actx = analysisCanvas.getContext('2d', { willReadFrequently: true });
 
-    // Canvas auxiliar para construir la capa atenuada de Focus (DR)
+    // Canvas auxiliar para construir la capa atenuada de Focus (DR) — compatible con iOS 16 Safari
     const dimCanvas = document.createElement('canvas');
-    dimCanvas.width = 480;
-    dimCanvas.height = 270;
-    const dctx = dimCanvas.getContext('2d');
+    dimCanvas.width = 160;
+    dimCanvas.height = 90;
+    const dctx = dimCanvas.getContext('2d', { willReadFrequently: true });
+    const supportsCanvasFilter = typeof dctx.filter === 'string';
+    let lastVideoDimKey = '';
 
     // --- Estado del sistema ---
     let camStream = null;
@@ -497,6 +502,43 @@
       calStep = -1;
     }
 
+    function syncCanvasAspect() {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      if (!vw || !vh) return;
+      const key = `${vw}x${vh}`;
+      if (key === lastVideoDimKey) return;
+      const hadCal = Boolean(H);
+      lastVideoDimKey = key;
+
+      const maxDisplay = 960;
+      const scaleD = Math.min(1, maxDisplay / Math.max(vw, vh));
+      canvas.width = Math.max(2, Math.round(vw * scaleD));
+      canvas.height = Math.max(2, Math.round(vh * scaleD));
+      stageBox.style.aspectRatio = `${vw} / ${vh}`;
+
+      const maxAnalysis = 320;
+      const scaleA = Math.min(1, maxAnalysis / Math.max(vw, vh));
+      analysisCanvas.width = Math.max(2, Math.round(vw * scaleA));
+      analysisCanvas.height = Math.max(2, Math.round(vh * scaleA));
+
+      const maxDim = supportsCanvasFilter ? 320 : 160;
+      const scaleDim = Math.min(1, maxDim / Math.max(vw, vh));
+      dimCanvas.width = Math.max(2, Math.round(vw * scaleDim));
+      dimCanvas.height = Math.max(2, Math.round(vh * scaleDim));
+
+      // Si cambió orientación/resolución tras calibrar, invalidar homografía (Sección 6)
+      if (hadCal) {
+        H = null;
+        Hinv = null;
+        calPixels = [];
+        calId = null;
+        document.getElementById('cal-status').textContent = `Resolución cambió a ${vw}×${vh}: recalibra las 4 esquinas.`;
+        statusLine.className = 'status-line warn';
+        statusLine.textContent = `Encuadre actualizado a ${vw}×${vh} (sin distorsión). Recalibra el tablero antes de medir.`;
+      }
+    }
+
     // --- Cámara ---
     async function startCamera() {
       stopCamera();
@@ -518,6 +560,7 @@
         });
         video.srcObject = camStream;
         await video.play();
+        syncCanvasAspect();
         // Por defecto sin espejo en trasera; en frontal el usuario puede alternar espejo
         mirrorVideo = false;
         document.getElementById('btn-mirror').setAttribute('aria-pressed', 'false');
@@ -525,12 +568,15 @@
         document.getElementById('btn-cam-stop').disabled = false;
         if (!H) quickCalibrate();
         statusLine.className = 'status-line ok';
-        statusLine.textContent = 'Cámara activa. Usa "Calibrar 4 esquinas" para ajustar tu mesa real y coloca la ficha física.';
+        statusLine.textContent = `Cámara activa (${video.videoWidth}×${video.videoHeight}). Usa "Calibrar 4 esquinas" para ajustar tu mesa real.`;
       } catch (err) {
         statusLine.className = 'status-line lost';
         statusLine.textContent = `No se pudo abrir la cámara (${err.name}): ${err.message}. Puedes usar Modo toque manual.`;
       }
     }
+
+    video.addEventListener('loadedmetadata', syncCanvasAspect);
+    video.addEventListener('resize', syncCanvasAspect);
 
     function stopCamera() {
       if (camStream) {
@@ -831,14 +877,44 @@
         }
       }
 
-      // 2. Componer fondo visual: Natural o Focus (Realidad Disminuida)
+      // 2. Componer fondo visual: Natural o Focus (Realidad Disminuida compatible con iOS 16+)
       if (visualMode === 'focus' && drIntensity > 0.01) {
-        // Fondo atenuado (desaturado + oscurecido + desenfoque suave)
         dctx.save();
-        dctx.filter = `grayscale(${Math.round(drIntensity * 90)}%) brightness(${Math.round(100 - drIntensity * 62)}%) blur(${(drIntensity * 4).toFixed(1)}px)`;
-        drawVideoToContext(dctx, dimCanvas.width, dimCanvas.height);
+        if (supportsCanvasFilter) {
+          dctx.filter = `grayscale(${Math.round(drIntensity * 90)}%) brightness(${Math.round(100 - drIntensity * 58)}%) blur(${(drIntensity * 3.5).toFixed(1)}px)`;
+          drawVideoToContext(dctx, dimCanvas.width, dimCanvas.height);
+        } else {
+          // Fallback rápido para Safari iOS 16 (sin ctx.filter): desaturación en 160x90 (< 1 ms)
+          drawVideoToContext(dctx, dimCanvas.width, dimCanvas.height);
+          const dimImg = dctx.getImageData(0, 0, dimCanvas.width, dimCanvas.height);
+          const d = dimImg.data;
+          const desat = drIntensity * 0.9;
+          const gain = 1 - drIntensity * 0.52;
+          for (let i = 0; i < d.length; i += 4) {
+            const luma = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+            d[i] = (d[i] + (luma - d[i]) * desat) * gain;
+            d[i + 1] = (d[i + 1] + (luma - d[i + 1]) * desat) * gain;
+            d[i + 2] = (d[i + 2] + (luma - d[i + 2]) * desat) * gain;
+          }
+          dctx.putImageData(dimImg, 0, 0);
+        }
         dctx.restore();
         ctx.drawImage(dimCanvas, 0, 0, cw, ch);
+
+        // Velo de atenuación exterior con recorte evenodd (garantiza contraste DR en cualquier navegador)
+        ctx.save();
+        ctx.fillStyle = `rgba(4, 11, 20, ${(drIntensity * 0.42).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.rect(0, 0, cw, ch);
+        if (calPixels.length === 4) {
+          ctx.moveTo(calPixels[0][0], calPixels[0][1]);
+          for (let i = 1; i < 4; i++) ctx.lineTo(calPixels[i][0], calPixels[i][1]);
+          ctx.closePath();
+        } else {
+          ctx.rect(cw * 0.14, ch * 0.18, cw * 0.72, ch * 0.64);
+        }
+        ctx.fill('evenodd');
+        ctx.restore();
 
         // Ventana limpia (nítida y a color) dentro del tablero calibrado
         ctx.save();

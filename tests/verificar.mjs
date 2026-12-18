@@ -347,6 +347,8 @@ for (const key of [
   'tracking_losses',
   'thermal_warning_observed',
   'requestPermission',
+  'uTexAspect',
+  'uViewAspect',
 ]) {
   if (!diagHtml.includes(key)) throw new Error(`Falta campo/API de diagnóstico (${key}) en diagnostic.html`);
 }
@@ -358,7 +360,15 @@ for (const key of [
   'evaluateCalibration',
   'Volver a Natural',
   'Calibrar 4 esquinas',
+  'syncCanvasAspect',
+  'supportsCanvasFilter',
 ]) {
   if (!medHtml.includes(key)) throw new Error(`Falta elemento de realidad mediada (${key}) en mediated.html`);
 }
-console.log('[PASS] 12. Contratos PV-00.1 (diagnostic.html) y PV-00.4 (mediated.html) validados');
+const pv00Evidence = JSON.parse(
+  fs.readFileSync(path.join(root, 'hardware/PV-00/diagnostico_iphone8plus_2026-12-18.json'), 'utf8'),
+);
+if (!Array.isArray(pv00Evidence.records) || pv00Evidence.records.length < 4) {
+  throw new Error('Evidencia PV-00.1 incompleta en hardware/PV-00/');
+}
+console.log('[PASS] 12. Contratos PV-00.1 (diagnostic.html), PV-00.4 (mediated.html) y evidencia JSON validados');
