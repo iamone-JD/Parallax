@@ -20,8 +20,8 @@ from pathlib import Path
 import empaquetar
 import generar
 
-EXCLUDED_NAMES = {'.DS_Store', '__pycache__', 'models'}
-EXCLUDED_SUFFIXES = {'.pyc', '.pyo'}
+EXCLUDED_NAMES = {'.DS_Store', '__pycache__', 'models', '.git', '.env'}
+EXCLUDED_SUFFIXES = {'.pyc', '.pyo', '.pem', '.key', '.crt', '.p12', '.pfx', '.log'}
 MODEL_LABELS = ('A', 'B', 'C', 'AB')
 
 
@@ -76,17 +76,21 @@ def validate_offline_html(path: Path) -> None:
 
 
 def build_zip(root: Path) -> Path:
-    zip_path = root.parent / f'{root.name}.zip'
+    root_resolved = root.resolve()
+    zip_path = root_resolved.parent / f'{root_resolved.name}.zip'
     with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        for file_path in sorted(root.rglob('*')):
-            if not file_path.is_file():
+        for file_path in sorted(root_resolved.rglob('*')):
+            if file_path.is_symlink() or not file_path.is_file():
                 continue
-            if any(part in EXCLUDED_NAMES for part in file_path.relative_to(root).parts):
+            resolved = file_path.resolve()
+            if not resolved.is_relative_to(root_resolved):
                 continue
-            if file_path.suffix in EXCLUDED_SUFFIXES:
+            rel = file_path.relative_to(root_resolved)
+            if any(part in EXCLUDED_NAMES or part.startswith('.env') for part in rel.parts):
                 continue
-            arcname = file_path.relative_to(root).as_posix()
-            zf.write(file_path, arcname)
+            if file_path.suffix.lower() in EXCLUDED_SUFFIXES:
+                continue
+            zf.write(resolved, rel.as_posix())
 
     with zipfile.ZipFile(zip_path, 'r') as zf:
         bad = zf.testzip()

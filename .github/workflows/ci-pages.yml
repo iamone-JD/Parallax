@@ -7,10 +7,8 @@ on:
     branches: [main, dev]
   workflow_dispatch:
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+# Principio de mínimo privilegio: cero permisos por defecto a nivel workflow
+permissions: {}
 
 concurrency:
   group: pages
@@ -18,11 +16,15 @@ concurrency:
 
 jobs:
   verify:
-    name: Construir y validar artefactos
+    name: Construir, validar y auditar seguridad
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - name: Checkout
+      - name: Checkout (sin persistir credenciales)
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Configurar Python 3
         uses: actions/setup-python@v5
@@ -37,28 +39,35 @@ jobs:
       - name: Generar y validar GLB, Respaldo_3D.html y ZIP
         run: python3 CABE_2R_UNC/construir.py
 
-      - name: Ejecutar pruebas de cinemática, GLB dinámico, CSV y QR
+      - name: Ejecutar pruebas de cinemática, CV, contratos y seguridad
         run: node tests/verificar.mjs
-
-      - name: Configurar Pages
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-        uses: actions/configure-pages@v5
-
-      - name: Subir carpeta web como artefacto de Pages
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: CABE_2R_UNC/web
 
   deploy:
     name: Publicar en GitHub Pages
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     needs: verify
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Checkout (sin persistir credenciales)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Configurar Pages
+        uses: actions/configure-pages@v5
+
+      - name: Subir carpeta web como artefacto de Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: CABE_2R_UNC/web
+
       - name: Desplegar en GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

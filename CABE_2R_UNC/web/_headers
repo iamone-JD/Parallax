@@ -1,2 +1,9 @@
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Cross-Origin-Opener-Policy: same-origin
+  Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=(), usb=(), gyroscope=(self), accelerometer=(self), xr-spatial-tracking=(self)
+
 /*.glb
   Content-Type: model/gltf-binary

@@ -52,7 +52,8 @@ flowchart LR
 | Visor 3D y RA (Piloto) | **HTML5 / CSS3 / JS ES6+**, **`@google/model-viewer` 4.x** (`web/view.js`) | Interfaz de las prácticas 01–03, WebXR DOM Overlay, generación dinámica de `.glb` en JS puro, diagrama 2D SVG y QR offline. |
 | Laboratorio Holográfico | **Three.js 0.170.0** (`UnrealBloomPass`) + **WebXR Device API** + **MediaPipe Tasks Vision 0.10.14** (`HandLandmarker`) | Escena articulada en metros reales (`workspaceRoot`), resplandor neón Stark, manipulación 3D, WebXR `XRHand` y control por gestos con cámara 100% local (`web/holo.html`). |
 | Realidad Mediada y Diagnóstico | **ES Modules puros** (`shared/kinematics.js`, `mediated/homography.js`, `mediated/hsv.js`), Canvas 2D, WebGL 2 + GLSL `ShaderMaterial` | Calibración plana DLT de 4 esquinas, segmentación HSV sobre cuadro original, modos Natural/Focus (DR), diagnóstico `parallax.diagnostic.v1` y percepción `parallax.perception.v1`. |
-| Pruebas automatizadas | **Python 3** + **Node.js 22** (`tests/verificar.mjs` — 12 checks) | Validación binaria glTF 2.0, sintaxis JS, exactitud FK/IK (fija y general), DLT/homografía, detección HSV + oclusión, GLB dinámico, CSV RFC 4180, matriz QR y contratos PV-00. |
+| Pruebas automatizadas | **Python 3** + **Node.js 22** (`tests/verificar.mjs` — 15 checks) | Validación binaria glTF 2.0, sintaxis JS, exactitud FK/IK, DLT/homografía, HSV + oclusión, CSV RFC 4180 + CWE-1236, matriz QR + esquema URL, auditoría estática XSS/CSP y verificación de cabeceras/CI. |
+| Seguridad y Privacidad | **CSP estricta por página**, **`_headers` OWASP**, **0 `innerHTML`**, **`SECURITY.md`** | Aislamiento de orígenes externos, `Referrer-Policy: no-referrer`, `Permissions-Policy` (`microphone=()`), protección anti-symlink en ZIP y CI de mínimo privilegio (`permissions: {}`, `persist-credentials: false`). |
 | CI / CD y Hosting | **GitHub Actions** + **GitHub Pages** (`_headers` para Cloudflare Pages) | Verificación automática en `dev`/`main` y publicación HTTPS en `https://iamone-jd.github.io/Parallax/`. |
 
 ---
@@ -63,9 +64,10 @@ flowchart LR
 .
 ├── ARQUITECTURA.md                  # Este documento (vivo por fase)
 ├── PLAN_IMPLEMENTACION.md           # Plan maestro Parallax XR y Parallax Vision
+├── SECURITY.md                      # Política de seguridad, privacidad e inventario CDN
 ├── README.md                        # Documentación general del repositorio
-├── .github/workflows/ci-pages.yml   # CI (main, dev, feat/**) + GitHub Pages
-├── tests/verificar.mjs              # 12 pruebas automatizadas de lógica, CV y contratos
+├── .github/workflows/ci-pages.yml   # CI mínimo privilegio (main, dev, feat/**) + Pages
+├── tests/verificar.mjs              # 15 pruebas automatizadas (lógica, CV y seguridad)
 ├── hardware/PV-00/                  # Evidencia real de diagnóstico (iPhone 8 Plus JSON)
 ├── CABE_2R_UNC.zip                  # Paquete distribuible completo (excluye models/)
 └── CABE_2R_UNC/
@@ -106,4 +108,5 @@ flowchart LR
 | **Fase C (Gestos con webcam + Bloom)** | Completada | Control por manos en el aire sin gafas usando MediaPipe Hand Landmarker 100% local (vista PIP espejo, 21 puntos, pellizco con histéresis) + efecto neón `UnrealBloomPass` conmutable en `holo.html`. |
 | **Fase D (Pulido Stark + Trayectorias + PWA)** | Completada | HUD colapsable, arcos luminosos 3D de $\theta_1$/$\theta_2$, trayectorias automáticas (`Círculo`, `Cuadrado`, `Línea`, `∞`), cursor de mano abierta + gesto ✌️ para invertir codo, mini-evaluación conectada a `registro.csv` y soporte PWA (`favicon.svg` + `manifest.webmanifest`). |
 | **Primera Entrega (PV-00.1 + PV-00.4)** | Validada en 8 Plus | Evidencia real en `hardware/PV-00/diagnostico_iphone8plus_2026-12-18.json` (iPhone 8 Plus iOS 16.7.16, batería 100%): `natural` 35.7 FPS, `focus` 31.3 FPS, `arm` 30.3 FPS, `split` 29.4 FPS (p95 ≤ 4 ms, 0 errores); MediaPipe CPU descartado en perfil Lite (6.3 FPS, p95 202 ms). Corregida preservación de aspecto `720×1280` ↔ `1280×720` y Focus DR compatible con Safari iOS 16. |
+| **Hardening de Seguridad (v1.5.2)** | Completada | 0 usos de `innerHTML`/`eval` en `web/`, CSP estricta por página (`<meta>`), cabeceras OWASP en `_headers` (`microphone=()`), defensa CWE-1236 (CSV Formula Injection), validación de esquema en QR, anti-symlink en `construir.py`, CI de mínimo privilegio, `SECURITY.md` y 3 pruebas de seguridad en CI (15/15 PASS). |
 | **Siguiente (Validación 10 min + Ficha física)** | En progreso | Corrida térmica/batería de 10 min en 8 Plus (`charge_end_pct`, `thermal_warning_observed`) y validación de 5 puntos (≤ 1 cm) con ficha física en `web/mediated.html`. |

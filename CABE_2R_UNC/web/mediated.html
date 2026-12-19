@@ -2,6 +2,8 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none';">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="Parallax Mediated PV-00.4 · Realidad Mediada (AR + DR) sobre mesa: calibración por homografía, seguimiento HSV de ficha física y brazo 2R.">
   <meta name="theme-color" content="#06101b">
@@ -965,12 +967,24 @@
     // --- Validación de 5 puntos independientes ---
     function renderValTable() {
       const tbody = document.getElementById('val-tbody');
-      tbody.innerHTML = VAL_TARGETS.map(([ex, ey], i) => {
+      const frag = document.createDocumentFragment();
+      VAL_TARGETS.forEach(([ex, ey], i) => {
         const s = valSamples[i];
-        const med = s ? `(${s.measured.x.toFixed(1)}, ${s.measured.y.toFixed(1)})` : '—';
-        const err = s ? `${s.errCm.toFixed(2)} cm` : '—';
-        return `<tr><td>${i + 1}</td><td>(${ex}, ${ey})</td><td>${med}</td><td>${err}</td></tr>`;
-      }).join('');
+        const tr = document.createElement('tr');
+        const cells = [
+          String(i + 1),
+          `(${ex}, ${ey})`,
+          s ? `(${s.measured.x.toFixed(1)}, ${s.measured.y.toFixed(1)})` : '—',
+          s ? `${s.errCm.toFixed(2)} cm` : '—',
+        ];
+        for (const text of cells) {
+          const td = document.createElement('td');
+          td.textContent = text;
+          tr.appendChild(td);
+        }
+        frag.appendChild(tr);
+      });
+      tbody.replaceChildren(frag);
       const nextIdx = valSamples.length;
       const btnCap = document.getElementById('btn-val-cap');
       btnCap.textContent = nextIdx < VAL_TARGETS.length

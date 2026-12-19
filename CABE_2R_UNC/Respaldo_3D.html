@@ -2,6 +2,8 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none';">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="Parallax · Laboratorio interactivo de cinemática directa e inversa en 3D y realidad aumentada para un brazo robótico plano de dos eslabones.">
   <meta name="theme-color" content="#102a40">
@@ -1745,11 +1747,11 @@ var PC=function(t,e,i,n){for(var r,s=arguments.length,a=s<3?e:null===n?n=Object.
       <div class="form-grid">
         <div class="field">
           <label for="f-equipo">Equipo</label>
-          <input id="f-equipo" type="text" placeholder="Ej. Moto G / iPhone 13">
+          <input id="f-equipo" type="text" maxlength="60" placeholder="Ej. Moto G / iPhone 13">
         </div>
         <div class="field">
           <label for="f-navegador">Navegador</label>
-          <input id="f-navegador" type="text">
+          <input id="f-navegador" type="text" maxlength="40">
         </div>
         <div class="field">
           <label for="f-codo">¿Explica diferencia de codo?</label>
@@ -1761,12 +1763,12 @@ var PC=function(t,e,i,n){for(var r,s=arguments.length,a=s<3?e:null===n?n=Object.
         </div>
         <div class="field">
           <label for="f-seg">Colocación RA (segundos)</label>
-          <input id="f-seg" type="number" min="0" step="0.1" placeholder="0.0">
+          <input id="f-seg" type="number" min="0" max="3600" step="0.1" placeholder="0.0">
         </div>
       </div>
       <div class="field" style="margin-bottom:8px">
         <label for="f-obs">Observación</label>
-        <input id="f-obs" type="text" placeholder="Iluminación, estabilidad del anclaje, dudas…">
+        <input id="f-obs" type="text" maxlength="240" placeholder="Iluminación, estabilidad del anclaje, dudas…">
       </div>
       <div class="row-actions">
         <button type="button" id="btn-timer">Iniciar cronómetro</button>
@@ -1923,10 +1925,14 @@ var PC=function(t,e,i,n){for(var r,s=arguments.length,a=s<3?e:null===n?n=Object.
     function setResultBox(kind, title, mainText, statusText) {
       result.className = kind;
       arReadout.textContent = mainText;
-      result.innerHTML =
-        '<small>' + title + '</small><br>' +
-        '<b>' + mainText + '</b><br>' +
-        '<span class="status">' + statusText + '</span>';
+      const small = document.createElement('small');
+      small.textContent = title;
+      const bold = document.createElement('b');
+      bold.textContent = mainText;
+      const status = document.createElement('span');
+      status.className = 'status';
+      status.textContent = statusText;
+      result.replaceChildren(small, document.createElement('br'), bold, document.createElement('br'), status);
     }
 
     function renderDirectResult(x, y, extraStatus) {
@@ -2006,38 +2012,65 @@ var PC=function(t,e,i,n){for(var r,s=arguments.length,a=s<3?e:null===n?n=Object.
       v.setAttribute('src', files[i]);
     }
 
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    function svgNode(tag, attrs) {
+      const el = document.createElementNS(SVG_NS, tag);
+      for (const [k, val] of Object.entries(attrs)) el.setAttribute(k, String(val));
+      return el;
+    }
+
     function drawWorkspaceSVG(svgEl, armsList, targetXY) {
       const [tx, ty] = targetXY;
-      let grid = '';
+      const frag = document.createDocumentFragment();
+      frag.appendChild(svgNode('rect', {
+        x: -6, y: -26, width: 52, height: 32, rx: 1.2,
+        fill: '#091526', stroke: '#223a52', 'stroke-width': 0.3,
+      }));
       for (let gx = 0; gx <= 40; gx += 5) {
-        const cls = gx === 0 ? '#def2ff' : '#264159';
-        grid += `<line x1="${gx}" y1="4" x2="${gx}" y2="-24" stroke="${cls}" stroke-width="${gx === 0 ? 0.25 : 0.14}"/>`;
+        frag.appendChild(svgNode('line', {
+          x1: gx, y1: 4, x2: gx, y2: -24,
+          stroke: gx === 0 ? '#def2ff' : '#264159',
+          'stroke-width': gx === 0 ? 0.25 : 0.14,
+        }));
       }
       for (let gy = 0; gy <= 20; gy += 5) {
-        const cls = gy === 0 ? '#def2ff' : '#264159';
-        grid += `<line x1="-4" y1="${-gy}" x2="44" y2="${-gy}" stroke="${cls}" stroke-width="${gy === 0 ? 0.25 : 0.14}"/>`;
+        frag.appendChild(svgNode('line', {
+          x1: -4, y1: -gy, x2: 44, y2: -gy,
+          stroke: gy === 0 ? '#def2ff' : '#264159',
+          'stroke-width': gy === 0 ? 0.25 : 0.14,
+        }));
       }
-      let armsSvg = '';
+      frag.appendChild(svgNode('circle', {
+        cx: 0, cy: 0, r: 40, fill: 'none',
+        stroke: '#4f7490', 'stroke-width': 0.25, 'stroke-dasharray': '1.2 1.2',
+      }));
+      frag.appendChild(svgNode('circle', { cx: tx.toFixed(2), cy: (-ty).toFixed(2), r: 2.6, fill: '#ffcc1a', opacity: 0.92 }));
+      frag.appendChild(svgNode('circle', { cx: tx.toFixed(2), cy: (-ty).toFixed(2), r: 1.4, fill: '#091526' }));
+      frag.appendChild(svgNode('circle', { cx: tx.toFixed(2), cy: (-ty).toFixed(2), r: 0.6, fill: '#ffcc1a' }));
+
       for (const arm of armsList) {
         const { ex, ey, x, y } = fk(arm.a, arm.b);
-        const op = arm.ghost ? '0.42' : '1';
-        armsSvg +=
-          `<g opacity="${op}">` +
-          `<line x1="0" y1="0" x2="${ex.toFixed(2)}" y2="${(-ey).toFixed(2)}" stroke="#0fc7a3" stroke-width="2.0" stroke-linecap="round"/>` +
-          `<line x1="${ex.toFixed(2)}" y1="${(-ey).toFixed(2)}" x2="${x.toFixed(2)}" y2="${(-y).toFixed(2)}" stroke="#ff6111" stroke-width="2.0" stroke-linecap="round"/>` +
-          `<circle cx="${ex.toFixed(2)}" cy="${(-ey).toFixed(2)}" r="1.45" fill="#1b344d" stroke="#0fc7a3" stroke-width="0.4"/>` +
-          `<circle cx="${x.toFixed(2)}" cy="${(-y).toFixed(2)}" r="1.15" fill="#ff6111" stroke="#fff" stroke-width="0.35"/>` +
-          `</g>`;
+        const g = svgNode('g', { opacity: arm.ghost ? '0.42' : '1' });
+        g.appendChild(svgNode('line', {
+          x1: 0, y1: 0, x2: ex.toFixed(2), y2: (-ey).toFixed(2),
+          stroke: '#0fc7a3', 'stroke-width': 2.0, 'stroke-linecap': 'round',
+        }));
+        g.appendChild(svgNode('line', {
+          x1: ex.toFixed(2), y1: (-ey).toFixed(2), x2: x.toFixed(2), y2: (-y).toFixed(2),
+          stroke: '#ff6111', 'stroke-width': 2.0, 'stroke-linecap': 'round',
+        }));
+        g.appendChild(svgNode('circle', {
+          cx: ex.toFixed(2), cy: (-ey).toFixed(2), r: 1.45,
+          fill: '#1b344d', stroke: '#0fc7a3', 'stroke-width': 0.4,
+        }));
+        g.appendChild(svgNode('circle', {
+          cx: x.toFixed(2), cy: (-y).toFixed(2), r: 1.15,
+          fill: '#ff6111', stroke: '#fff', 'stroke-width': 0.35,
+        }));
+        frag.appendChild(g);
       }
-      svgEl.innerHTML =
-        `<rect x="-6" y="-26" width="52" height="32" rx="1.2" fill="#091526" stroke="#223a52" stroke-width="0.3"/>` +
-        grid +
-        `<circle cx="0" cy="0" r="40" fill="none" stroke="#4f7490" stroke-width="0.25" stroke-dasharray="1.2 1.2"/>` +
-        `<circle cx="${tx.toFixed(2)}" cy="${(-ty).toFixed(2)}" r="2.6" fill="#ffcc1a" opacity="0.92"/>` +
-        `<circle cx="${tx.toFixed(2)}" cy="${(-ty).toFixed(2)}" r="1.4" fill="#091526"/>` +
-        `<circle cx="${tx.toFixed(2)}" cy="${(-ty).toFixed(2)}" r="0.6" fill="#ffcc1a"/>` +
-        armsSvg +
-        `<circle cx="0" cy="0" r="1.8" fill="#1b344d" stroke="#def2ff" stroke-width="0.4"/>`;
+      frag.appendChild(svgNode('circle', { cx: 0, cy: 0, r: 1.8, fill: '#1b344d', stroke: '#def2ff', 'stroke-width': 0.4 }));
+      svgEl.replaceChildren(frag);
     }
 
     // Generador glTF 2.0 binario (.glb) en JS puro: soporta múltiples brazos (sólido/fantasma) y objetivo móvil
@@ -2418,18 +2451,24 @@ var PC=function(t,e,i,n){for(var r,s=arguments.length,a=s<3?e:null===n?n=Object.
     fEquipo.value = /Android/i.test(navigator.userAgent) ? 'Android' : (/iPhone|iPad/i.test(navigator.userAgent) ? 'iOS' : 'Laptop');
 
     function loadRows() {
-      try { return JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); }
-      catch { return []; }
+      try {
+        const parsed = JSON.parse(localStorage.getItem(STORE_KEY) || '[]');
+        return Array.isArray(parsed) ? parsed.slice(0, 500) : [];
+      } catch {
+        return [];
+      }
     }
     function saveRows(rows) {
-      try { localStorage.setItem(STORE_KEY, JSON.stringify(rows)); } catch {}
+      try { localStorage.setItem(STORE_KEY, JSON.stringify(rows.slice(0, 500))); } catch {}
     }
     function refreshPilotStatus(msg) {
       const count = loadRows().length;
       pilotStatus.textContent = (msg ? msg + ' · ' : '') + 'Sesiones guardadas: ' + count;
     }
     function csvEscape(val) {
-      const s = String(val ?? '');
+      let s = String(val ?? '');
+      // Protección contra CSV Formula Injection (CWE-1236) en Excel / Sheets
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
       return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     }
     function buildCsv(rows) {
@@ -2655,19 +2694,49 @@ var PC=function(t,e,i,n){for(var r,s=arguments.length,a=s<3?e:null===n?n=Object.
       return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#fff"/><g fill="#102a40">${rects}</g></svg>`;
     }
 
+    function qrMatrixToSvgEl(mat) {
+      const n = mat.length, pad = 4, total = n + pad * 2;
+      const svg = svgNode('svg', { viewBox: `0 0 ${total} ${total}`, 'shape-rendering': 'crispEdges' });
+      svg.appendChild(svgNode('rect', { width: total, height: total, fill: '#fff' }));
+      const g = svgNode('g', { fill: '#102a40' });
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          if (mat[r][c] === 1) g.appendChild(svgNode('rect', { x: c + pad, y: r + pad, width: 1, height: 1 }));
+        }
+      }
+      svg.appendChild(g);
+      return svg;
+    }
+
+    function sanitizeQrUrl(raw) {
+      const candidate = String(raw || '').trim() || APP_DEFAULT_URL;
+      let parsed;
+      try {
+        parsed = new URL(candidate);
+      } catch {
+        throw new Error('Ingresa una URL válida con https://');
+      }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('Solo se permiten enlaces http:// o https://');
+      }
+      return parsed.href;
+    }
+
     const qrUrl = document.getElementById('qr-url');
     const qrPreview = document.getElementById('qr-preview');
     const qrStatus = document.getElementById('qr-status');
     let lastQrSvg = '';
 
     function renderQr() {
-      const url = qrUrl.value.trim() || APP_DEFAULT_URL;
       try {
-        lastQrSvg = qrMatrixToSvg(generateQrMatrix(url));
-        qrPreview.innerHTML = lastQrSvg;
+        const url = sanitizeQrUrl(qrUrl.value);
+        const mat = generateQrMatrix(url);
+        lastQrSvg = qrMatrixToSvg(mat);
+        qrPreview.replaceChildren(qrMatrixToSvgEl(mat));
         qrStatus.textContent = 'QR listo (' + new TextEncoder().encode(url).length + ' bytes · sin conexión).';
       } catch (err) {
-        qrPreview.innerHTML = '';
+        lastQrSvg = '';
+        qrPreview.replaceChildren();
         qrStatus.textContent = err.message;
       }
     }

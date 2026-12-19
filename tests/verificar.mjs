@@ -372,3 +372,106 @@ if (!Array.isArray(pv00Evidence.records) || pv00Evidence.records.length < 4) {
   throw new Error('Evidencia PV-00.1 incompleta en hardware/PV-00/');
 }
 console.log('[PASS] 12. Contratos PV-00.1 (diagnostic.html), PV-00.4 (mediated.html) y evidencia JSON validados');
+
+// 13. Auditoría estática de seguridad en CABE_2R_UNC/web/ (0 innerHTML, 0 eval, CSP + no-referrer)
+const webRoot = path.join(root, 'CABE_2R_UNC/web');
+function walkFiles(dir) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkFiles(full));
+    else out.push(full);
+  }
+  return out;
+}
+const ownWebFiles = walkFiles(webRoot).filter(
+  (f) => /\.(html|js|mjs)$/.test(f) && path.basename(f) !== 'view.js',
+);
+const forbiddenPatterns = [
+  [/\binnerHTML\b/, 'innerHTML'],
+  [/\bouterHTML\b/, 'outerHTML'],
+  [/\bdocument\.write\s*\(/, 'document.write'],
+  [/\beval\s*\(/, 'eval('],
+  [/\bnew\s+Function\s*\(/, 'new Function('],
+  [/javascript\s*:/i, 'javascript:'],
+];
+for (const file of ownWebFiles) {
+  const txt = fs.readFileSync(file, 'utf8');
+  const rel = path.relative(root, file);
+  for (const [re, label] of forbiddenPatterns) {
+    if (re.test(txt)) throw new Error(`Patrón inseguro (${label}) detectado en ${rel}`);
+  }
+  // Verificar que no haya URLs http:// inseguras (solo se permite el namespace XML de SVG)
+  const httpUrls = txt.match(/http:\/\/[^\s'"<>)]+/g) || [];
+  for (const u of httpUrls) {
+    if (u !== 'http://www.w3.org/2000/svg') {
+      throw new Error(`URL HTTP no cifrada detectada en ${rel}: ${u}`);
+    }
+  }
+}
+for (const pageName of ['index.html', 'holo.html', 'mediated.html', 'diagnostic.html']) {
+  const pageTxt = fs.readFileSync(path.join(webRoot, pageName), 'utf8');
+  if (!pageTxt.includes('http-equiv="Content-Security-Policy"')) {
+    throw new Error(`Falta meta Content-Security-Policy en web/${pageName}`);
+  }
+  if (!pageTxt.includes('name="referrer" content="no-referrer"')) {
+    throw new Error(`Falta meta referrer no-referrer en web/${pageName}`);
+  }
+}
+console.log('[PASS] 13. Auditoría estática web/ limpia (0 innerHTML/eval/http inseguro, CSP y no-referrer en las 4 páginas)');
+
+// 14. Defensa contra CSV Formula Injection (CWE-1236) y esquema de URLs en QR
+const formulaCsv = buildCsv([
+  {
+    sesion: 1,
+    equipo: '=CMD|calc',
+    navegador: '+1+1',
+    modo: 'https_3d',
+    abre_3d: 'si',
+    abre_ra: 'no',
+    colocacion_segundos: '3.5',
+    identifica_posturas: 'si',
+    explica_codo: 'si',
+    observacion: '@SUM(A1:A2)',
+  },
+]);
+if (!formulaCsv.includes("'=CMD|calc,'+1+1") || !formulaCsv.includes("'@SUM(A1:A2)")) {
+  throw new Error(`CSV Formula Injection no neutralizada: ${formulaCsv}`);
+}
+const qrSanStart = script.indexOf('function sanitizeQrUrl');
+const qrSanEnd = script.indexOf('const qrUrl =');
+const sanitizeQrUrl = new Function(
+  'APP_DEFAULT_URL',
+  script.slice(qrSanStart, qrSanEnd) + '\nreturn sanitizeQrUrl;',
+)('https://iamone-jd.github.io/Parallax/');
+if (sanitizeQrUrl('https://iamone-jd.github.io/Parallax/') !== 'https://iamone-jd.github.io/Parallax/') {
+  throw new Error('sanitizeQrUrl debería aceptar https://');
+}
+for (const bad of ['javascript:alert(1)', 'data:text/html,<svg>', 'file:///etc/passwd']) {
+  let rejected = false;
+  try { sanitizeQrUrl(bad); } catch { rejected = true; }
+  if (!rejected) throw new Error(`sanitizeQrUrl debería rechazar ${bad}`);
+}
+console.log('[PASS] 14. Defensa CSV Formula Injection (CWE-1236) y filtro de esquema QR validados');
+
+// 15. Cabeceras OWASP en _headers, mínimo privilegio en CI y SECURITY.md
+const headersTxt = fs.readFileSync(path.join(webRoot, '_headers'), 'utf8');
+for (const h of [
+  'X-Content-Type-Options: nosniff',
+  'X-Frame-Options: DENY',
+  'Referrer-Policy: no-referrer',
+  'Cross-Origin-Opener-Policy: same-origin',
+  'Permissions-Policy:',
+  'microphone=()',
+]) {
+  if (!headersTxt.includes(h)) throw new Error(`Falta cabecera de seguridad (${h}) en web/_headers`);
+}
+const ciTxt = fs.readFileSync(path.join(root, '.github/workflows/ci-pages.yml'), 'utf8');
+if (!ciTxt.includes('permissions: {}') || !ciTxt.includes('persist-credentials: false')) {
+  throw new Error('ci-pages.yml debe mantener permissions: {} en raíz y persist-credentials: false');
+}
+const secDoc = fs.readFileSync(path.join(root, 'SECURITY.md'), 'utf8');
+if (!secDoc.includes('CWE-1236') || !secDoc.includes('Content-Security-Policy')) {
+  throw new Error('SECURITY.md incompleto');
+}
+console.log('[PASS] 15. Cabeceras OWASP (_headers), mínimo privilegio CI y SECURITY.md validados');
