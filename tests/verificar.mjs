@@ -8,6 +8,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -703,3 +704,159 @@ for (const tok of [
   if (!netSrc.includes(tok)) throw new Error(`Falta integración Network Lab físico (${tok}) en network.js`);
 }
 console.log('[PASS] 20. Integración PBR (engine/*, networking/*, holo.html y network.js) validada sin errores ESM');
+
+// 21. Sintaxis completa del módulo inline de holo.html + auditoría runtime de ciclo de vida GPU (0 fugas)
+const holoModMatch = holoHtml.match(/<script type="module">([\s\S]*?)<\/script>/);
+if (!holoModMatch) throw new Error('No se encontró <script type="module"> en holo.html');
+const holoModBody = holoModMatch[1].replace(/^\s*import\s+[\s\S]*?;\s*$/gm, '');
+new vm.Script(holoModBody);
+
+{
+  let geoAlive = 0;
+  let matAlive = 0;
+  let texAlive = 0;
+  const makeCanvas = () => {
+    const ctx = {
+      fillStyle: '', strokeStyle: '', lineWidth: 1, font: '',
+      fillRect() {}, strokeRect() {}, beginPath() {}, moveTo() {}, lineTo() {},
+      stroke() {}, arc() {}, fill() {}, fillText() {},
+      createImageData(w, h) { return { data: new Uint8ClampedArray(w * h * 4) }; },
+      putImageData() {},
+    };
+    return { width: 0, height: 0, getContext: () => ctx };
+  };
+  const makeEl = (tag) => (tag === 'canvas' ? makeCanvas() : {
+    tagName: tag.toUpperCase(), className: '', textContent: '', value: '', type: '',
+    min: '', max: '', step: '', disabled: false, style: {}, children: [],
+    setAttribute() {}, appendChild(c) { this.children.push(c); return c; },
+    append(...cs) { this.children.push(...cs); }, replaceChildren(...cs) { this.children = [...cs]; },
+  });
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = {
+    createElement: makeEl,
+    createDocumentFragment: () => ({ children: [], appendChild(c) { this.children.push(c); return c; }, append(...cs) { this.children.push(...cs); } }),
+  };
+  globalThis.window = { devicePixelRatio: 2 };
+
+  try {
+    class Vec3 {
+      constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+      set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+      copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
+      clone() { return new Vec3(this.x, this.y, this.z); }
+      add(v) { this.x += v.x; this.y += v.y; this.z += v.z; return this; }
+      addScaledVector(v, s) { this.x += v.x * s; this.y += v.y * s; this.z += v.z * s; return this; }
+      negate() { this.x = -this.x; this.y = -this.y; this.z = -this.z; return this; }
+      normalize() { const l = Math.hypot(this.x, this.y, this.z) || 1; this.x /= l; this.y /= l; this.z /= l; return this; }
+      lerp(v, a) { this.x += (v.x - this.x) * a; this.y += (v.y - this.y) * a; this.z += (v.z - this.z) * a; return this; }
+      distanceTo(v) { return Math.hypot(this.x - v.x, this.y - v.y, this.z - v.z); }
+      setScalar(s) { this.x = s; this.y = s; this.z = s; return this; }
+      setFromMatrixPosition(m) { this.x = m.e[12]; this.y = m.e[13]; this.z = m.e[14]; return this; }
+      applyMatrix4(m) { this.x += m.e[12]; this.y += m.e[13]; this.z += m.e[14]; return this; }
+      applyQuaternion() { return this; }
+    }
+    class Mat4 {
+      constructor() { this.e = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; }
+      copy(m) { this.e = [...m.e]; return this; }
+      clone() { return new Mat4().copy(this); }
+      invert() { const m = new Mat4(); m.e[12] = -this.e[12]; m.e[13] = -this.e[13]; m.e[14] = -this.e[14]; return m; }
+      premultiply(m) { this.e[12] += m.e[12]; this.e[13] += m.e[13]; this.e[14] += m.e[14]; return this; }
+    }
+    class Color { setHex() { return this; } multiplyScalar() { return this; } }
+    class Geo {
+      constructor() { geoAlive++; this._d = false; this.attributes = {}; }
+      setAttribute(k, v) { this.attributes[k] = v; }
+      setFromPoints() { return this; }
+      setDrawRange() {}
+      dispose() { if (!this._d) { this._d = true; geoAlive--; } }
+    }
+    class Mat {
+      constructor(o = {}) { matAlive++; this._d = false; Object.assign(this, o); this.color = new Color(); this.emissive = new Color(); }
+      dispose() { if (!this._d) { this._d = true; matAlive--; } }
+    }
+    class Tex {
+      constructor() { texAlive++; this._d = false; this.repeat = { set() {} }; }
+      dispose() { if (!this._d) { this._d = true; texAlive--; } }
+    }
+    class Obj3D {
+      constructor() { this.children = []; this.position = new Vec3(); this.rotation = new Vec3(); this.scale = new Vec3(1, 1, 1); this.userData = {}; this.visible = true; this.parent = null; this.matrixWorld = new Mat4(); }
+      add(...os) { for (const o of os) { o.parent = this; this.children.push(o); } }
+      remove(...os) { for (const o of os) { const i = this.children.indexOf(o); if (i >= 0) { this.children.splice(i, 1); o.parent = null; } } }
+      lookAt() {}
+      updateWorldMatrix() {
+        let x = this.position.x, y = this.position.y, z = this.position.z, p = this.parent;
+        while (p) { x += p.position.x; y += p.position.y; z += p.position.z; p = p.parent; }
+        this.matrixWorld.e[12] = x; this.matrixWorld.e[13] = y; this.matrixWorld.e[14] = z;
+      }
+    }
+    class Mesh extends Obj3D { constructor(g, m) { super(); this.geometry = g; this.material = m; } }
+    const THREE_MOCK = {
+      SRGBColorSpace: 'srgb', ACESFilmicToneMapping: 4, PCFSoftShadowMap: 2, RepeatWrapping: 1000, DoubleSide: 2, BackSide: 1,
+      Vector3: Vec3, Matrix4: Mat4, Quaternion: class { setFromRotationMatrix() {} }, Color,
+      Ray: class { constructor() { this.origin = new Vec3(); this.direction = new Vec3(0, -1, 0); } copy() { return this; } applyMatrix4() { return this; } intersectPlane(_p, out) { out.set(0.16, 0.054, -0.06); return out; } },
+      Plane: class {}, Object3D: Obj3D, Group: Obj3D, Scene: Obj3D, Mesh, Line: Mesh, LineSegments: Mesh,
+      BufferGeometry: Geo, BoxGeometry: Geo, CylinderGeometry: Geo, PlaneGeometry: Geo, RingGeometry: Geo,
+      SphereGeometry: Geo, TorusGeometry: Geo, EdgesGeometry: Geo, TubeGeometry: Geo,
+      BufferAttribute: class { constructor(a, s) { this.array = a; this.itemSize = s; } },
+      MeshStandardMaterial: Mat, MeshPhysicalMaterial: Mat, MeshBasicMaterial: Mat, LineBasicMaterial: Mat, CanvasTexture: Tex,
+      CatmullRomCurve3: class { constructor(pts) { this.pts = pts; } getPoint(u) { return this.pts[Math.min(this.pts.length - 1, Math.floor(u * this.pts.length))].clone(); } },
+      HemisphereLight: class extends Obj3D { constructor() { super(); this.intensity = 1; } },
+      DirectionalLight: class extends Obj3D { constructor() { super(); this.intensity = 1; this.shadow = { mapSize: { x: 512, set(a) { this.x = a; } }, camera: {}, map: null }; } },
+      PMREMGenerator: class { compileEquirectangularShader() {} fromScene() { texAlive++; return { texture: {}, dispose() { texAlive--; } }; } dispose() {} },
+    };
+
+    const envMod = await import('../CABE_2R_UNC/web/engine/environment.js');
+    const lightMod = await import('../CABE_2R_UNC/web/engine/lighting.js');
+    const matMod = await import('../CABE_2R_UNC/web/engine/materials.js');
+
+    const rMock = { shadowMap: {}, setPixelRatio() {}, getPixelRatio: () => 1 };
+    const sMock = new THREE_MOCK.Scene();
+    const pBal = perfMod.getProfileConfig('BALANCED');
+    const pLite = perfMod.getProfileConfig('LITE');
+    const pUltra = perfMod.getProfileConfig('ULTRA');
+
+    lightMod.configureRenderer(THREE_MOCK, rMock, pBal);
+    const env = envMod.createLabEnvironment(THREE_MOCK, rMock);
+    const lights = lightMod.createStudioLighting(THREE_MOCK, sMock, pBal);
+    let mats = matMod.createMaterialLibrary(THREE_MOCK, pBal);
+    const baseGeo = geoAlive;
+    const baseMat = matAlive;
+    const baseTex = texAlive;
+
+    for (let cycle = 1; cycle <= 2; cycle++) {
+      const lab = netMod.createNetworkLab(THREE_MOCK, { mats, profile: pBal });
+      lab.init();
+      lab.mount();
+      lab.renderControls(makeEl('div'));
+      lab.update(0.016, 1.0);
+      for (const prof of [pLite, pUltra, pBal]) {
+        const nextMats = matMod.createMaterialLibrary(THREE_MOCK, prof);
+        lab.applyProfile(prof, nextMats);
+        mats.dispose();
+        mats = nextMats;
+        lab.update(0.016, 2.0);
+      }
+      lab.onGrab(-2, -11.5, true);
+      lab.onGrab(16, 6.5, true);
+      lab.onGrab(16, 6.5, false);
+      lab.onPeaceGesture();
+      lab.update(0.25, 3.0);
+      lab.reset();
+      lab.dispose();
+      if (geoAlive !== baseGeo || matAlive !== baseMat || texAlive !== baseTex) {
+        throw new Error(`Fuga GPU en ciclo ${cycle}: geo=${geoAlive - baseGeo}, mat=${matAlive - baseMat}, tex=${texAlive - baseTex}`);
+      }
+    }
+    mats.dispose();
+    lights.dispose();
+    env.dispose();
+    if (geoAlive !== 0 || matAlive !== 0 || texAlive !== 0) {
+      throw new Error(`Recursos residuales tras dispose total: geo=${geoAlive}, mat=${matAlive}, tex=${texAlive}`);
+    }
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+}
+console.log('[PASS] 21. Sintaxis módulo holo.html y auditoría runtime de ciclo de vida GPU validados (0 fugas geo/mat/tex)');

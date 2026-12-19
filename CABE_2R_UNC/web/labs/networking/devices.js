@@ -286,7 +286,9 @@ export function buildSwitch3D(THREE, mats, device) {
   });
 
   // Indicador sutil de selección del dispositivo
-  const selGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.296, 0.050, 0.171));
+  const selSrcGeo = new THREE.BoxGeometry(0.296, 0.050, 0.171);
+  const selGeo = new THREE.EdgesGeometry(selSrcGeo);
+  selSrcGeo.dispose();
   const selMat = new THREE.LineBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.85 });
   const selBox = new THREE.LineSegments(selGeo, selMat);
   selBox.position.y = 0.026;
@@ -472,7 +474,9 @@ export function buildWorkstation3D(THREE, mats, device, side = 'left') {
   }
 
   // Marco discreto de selección
-  const selGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.24, 0.165, 0.18));
+  const selSrcGeo = new THREE.BoxGeometry(0.24, 0.165, 0.18);
+  const selGeo = new THREE.EdgesGeometry(selSrcGeo);
+  selSrcGeo.dispose();
   const selMat = new THREE.LineBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.85 });
   const selBox = new THREE.LineSegments(selGeo, selMat);
   selBox.position.set(-dirSign * 0.01, 0.084, -0.01);
