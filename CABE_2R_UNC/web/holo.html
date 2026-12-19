@@ -114,6 +114,35 @@
       gap: 6px;
       margin-bottom: 11px;
     }
+    .lab-switcher {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 5px;
+      margin-bottom: 11px;
+      background: rgba(34, 211, 238, 0.06);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 4px;
+    }
+    .lab-switcher button {
+      padding: 7px 4px;
+      font-size: 12px;
+      border-color: transparent;
+      background: transparent;
+    }
+    .lab-switcher button[aria-pressed="true"] {
+      background: var(--accent);
+      color: #03131d;
+    }
+    body.light .lab-switcher button[aria-pressed="true"] { color: #fff; }
+    .lab-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 11px;
+    }
+    .lab-chips button { flex: 1; min-width: 52px; padding: 6px 6px; font-size: 12px; }
+    [hidden] { display: none !important; }
     .xr-cta {
       width: 100%;
       margin-bottom: 10px;
@@ -330,8 +359,8 @@
 
   <div class="hud-top">
     <div class="brand-pill">
-      <b>Parallax // Holo-2R</b>
-      <span class="tag" id="phase-tag">Fase D · Stark + Trayectorias</span>
+      <b>Parallax // Holo Labs</b>
+      <span class="tag" id="phase-tag">Multi-Lab · 3D + Manos + XR</span>
     </div>
     <div class="hud-top-actions">
       <button type="button" class="hud-toggle" id="btn-toggle-hud" aria-expanded="true">Ocultar panel</button>
@@ -342,14 +371,21 @@
   </div>
 
   <aside class="hud-panel" aria-label="Panel de telemetría y control holográfico">
+    <p class="hud-title">Laboratorio holográfico</p>
+    <div class="lab-switcher" role="group" aria-label="Selector de laboratorio 3D">
+      <button type="button" data-lab="arm" aria-pressed="true">🦾 Brazo 2R</button>
+      <button type="button" data-lab="atom" aria-pressed="false">⚛️ Átomo</button>
+      <button type="button" data-lab="network" aria-pressed="false">🕸️ Red 3D</button>
+    </div>
+
     <p class="hud-title">Telemetría en vivo</p>
     <div class="telemetry">
-      <div class="metric"><span>X</span><strong id="m-x">20.0</strong></div>
-      <div class="metric"><span>Y</span><strong id="m-y">20.0</strong></div>
-      <div class="metric"><span>Radio r</span><strong id="m-r">28.3</strong></div>
-      <div class="metric"><span>θ₁ (a)</span><strong id="m-a">0.0°</strong></div>
-      <div class="metric"><span>θ₂ (b)</span><strong id="m-b">90.0°</strong></div>
-      <div class="metric"><span>Rango</span><strong id="m-range">0–40</strong></div>
+      <div class="metric"><span id="ml-0">X</span><strong id="m-x">20.0</strong></div>
+      <div class="metric"><span id="ml-1">Y</span><strong id="m-y">20.0</strong></div>
+      <div class="metric"><span id="ml-2">Radio r</span><strong id="m-r">28.3</strong></div>
+      <div class="metric"><span id="ml-3">θ₁ (a)</span><strong id="m-a">0.0°</strong></div>
+      <div class="metric"><span id="ml-4">θ₂ (b)</span><strong id="m-b">90.0°</strong></div>
+      <div class="metric"><span id="ml-5">Rango</span><strong id="m-range">0–40</strong></div>
     </div>
 
     <div id="status-bar" class="status-bar ok">2 SOLUCIONES · CODO ABAJO</div>
@@ -358,42 +394,50 @@
     <button type="button" id="btn-cam" class="xr-cta" aria-pressed="false">✋ Control por cámara (Manos)</button>
 
     <div class="btn-grid">
-      <button type="button" id="btn-flip">Invertir codo</button>
-      <button type="button" id="btn-ghost" aria-pressed="true">Fantasma: ON</button>
-      <button type="button" id="btn-trail" aria-pressed="true">Estela 3D: ON</button>
-      <button type="button" id="btn-clear-trail">Limpiar estela</button>
       <button type="button" id="btn-bloom" aria-pressed="true">Bloom: ON</button>
       <button type="button" id="btn-theme">Tema claro</button>
       <button type="button" id="btn-top">Vista superior</button>
       <button type="button" id="btn-3d">Vista 3D</button>
-      <button type="button" id="btn-bounds" aria-pressed="true">Límite tablero: ON</button>
-      <button type="button" id="btn-reset-len">Reset 20/20</button>
     </div>
 
-    <p class="hud-title">Trayectorias automáticas</p>
-    <div class="traj-grid" aria-label="Trayectorias automáticas del efector">
-      <button type="button" data-traj="circle" aria-pressed="false">◯ Círculo</button>
-      <button type="button" data-traj="square" aria-pressed="false">▢ Cuadrado</button>
-      <button type="button" data-traj="line" aria-pressed="false">╱ Línea</button>
-      <button type="button" data-traj="infinity" aria-pressed="false">∞ Infinito</button>
-      <button type="button" id="btn-traj-stop" style="grid-column:span 2">Detener trayectoria</button>
+    <div id="arm-controls">
+      <p class="hud-title">Control del brazo 2R</p>
+      <div class="btn-grid">
+        <button type="button" id="btn-flip">Invertir codo</button>
+        <button type="button" id="btn-ghost" aria-pressed="true">Fantasma: ON</button>
+        <button type="button" id="btn-trail" aria-pressed="true">Estela 3D: ON</button>
+        <button type="button" id="btn-clear-trail">Limpiar estela</button>
+        <button type="button" id="btn-bounds" aria-pressed="true">Límite tablero: ON</button>
+        <button type="button" id="btn-reset-len">Reset 20/20</button>
+      </div>
+
+      <p class="hud-title">Trayectorias automáticas</p>
+      <div class="traj-grid" aria-label="Trayectorias automáticas del efector">
+        <button type="button" data-traj="circle" aria-pressed="false">◯ Círculo</button>
+        <button type="button" data-traj="square" aria-pressed="false">▢ Cuadrado</button>
+        <button type="button" data-traj="line" aria-pressed="false">╱ Línea</button>
+        <button type="button" data-traj="infinity" aria-pressed="false">∞ Infinito</button>
+        <button type="button" id="btn-traj-stop" style="grid-column:span 2">Detener trayectoria</button>
+      </div>
+
+      <p class="hud-title">Geometría maleable</p>
+      <div class="slider-block">
+        <div class="slider-head">
+          <label for="s-l1">Eslabón 1 (L₁)</label>
+          <strong id="v-l1">20 cm</strong>
+        </div>
+        <input id="s-l1" type="range" min="10" max="30" step="1" value="20">
+      </div>
+      <div class="slider-block">
+        <div class="slider-head">
+          <label for="s-l2">Eslabón 2 (L₂)</label>
+          <strong id="v-l2">20 cm</strong>
+        </div>
+        <input id="s-l2" type="range" min="10" max="30" step="1" value="20">
+      </div>
     </div>
 
-    <p class="hud-title">Geometría maleable</p>
-    <div class="slider-block">
-      <div class="slider-head">
-        <label for="s-l1">Eslabón 1 (L₁)</label>
-        <strong id="v-l1">20 cm</strong>
-      </div>
-      <input id="s-l1" type="range" min="10" max="30" step="1" value="20">
-    </div>
-    <div class="slider-block">
-      <div class="slider-head">
-        <label for="s-l2">Eslabón 2 (L₂)</label>
-        <strong id="v-l2">20 cm</strong>
-      </div>
-      <input id="s-l2" type="range" min="10" max="30" step="1" value="20">
-    </div>
+    <div id="custom-lab-controls" hidden></div>
   </aside>
 
   <div class="cam-pip" id="cam-pip" aria-label="Vista de seguimiento de manos por cámara">
@@ -407,7 +451,7 @@
     </div>
   </div>
 
-  <div class="hint-bottom">
+  <div class="hint-bottom" id="hint-bottom">
     <b>Arrastra el nodo naranja</b> o activa <b>Control por cámara</b>: pellizca (pulgar + índice) para mover, haz <b>✌️</b> para invertir el codo.
   </div>
 
@@ -425,6 +469,8 @@
     import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
     import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
     import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { createAtomLab } from './labs/atom.js';
+    import { createNetworkLab } from './labs/network.js';
 
     // --- Matemática de Cinemática Inversa General (L1, L2 arbitrarios en cm) ---
     function normDeg(d) {
@@ -633,6 +679,10 @@
     const workspaceRoot = new THREE.Group();
     scene.add(workspaceRoot);
 
+    // Grupo contenedor del Laboratorio 1 (Brazo 2R) para alternar limpiamente con Átomo y Red 3D
+    const armLabGroup = new THREE.Group();
+    workspaceRoot.add(armLabGroup);
+
     // Tablero holográfico 52 x 32 cm
     const boardMat = new THREE.MeshStandardMaterial({
       color: 0x071525,
@@ -643,18 +693,18 @@
     });
     const board = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.012, 0.32), boardMat);
     board.position.set(0.20, 0.006, -0.10);
-    workspaceRoot.add(board);
+    armLabGroup.add(board);
 
     const boardEdge = new THREE.LineSegments(
       new THREE.EdgesGeometry(new THREE.BoxGeometry(0.52, 0.012, 0.32)),
       new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.55 }),
     );
     boardEdge.position.copy(board.position);
-    workspaceRoot.add(boardEdge);
+    armLabGroup.add(boardEdge);
 
     // Cuadrícula cada 5 cm + ejes X / Y resaltados
     const gridGroup = new THREE.Group();
-    workspaceRoot.add(gridGroup);
+    armLabGroup.add(gridGroup);
     function addLine(p1, p2, color, opacity = 0.32) {
       const geo = new THREE.BufferGeometry().setFromPoints([p1, p2]);
       const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity });
@@ -681,7 +731,7 @@
     const outerRing = makeCircleLine(0.40, 0x22d3ee, 0.55);
     const innerRing = makeCircleLine(0.01, 0xfbbf24, 0.65);
     innerRing.visible = false;
-    workspaceRoot.add(outerRing, innerRing);
+    armLabGroup.add(outerRing, innerRing);
 
     function updateRings() {
       const rMax = (L1 + L2) * CM;
@@ -706,7 +756,7 @@
       new THREE.MeshStandardMaterial({ color: 0x0e2236, metalness: 0.6, roughness: 0.3 }),
     );
     base2.position.set(0, 0.042, 0);
-    workspaceRoot.add(base1, base2);
+    armLabGroup.add(base1, base2);
 
     // Fábrica de brazo articulado jerárquico (sólido o fantasma)
     function createArticulatedArm(ghost) {
@@ -805,7 +855,7 @@
 
     const solidArm = createArticulatedArm(false);
     const ghostArm = createArticulatedArm(true);
-    workspaceRoot.add(solidArm.root, ghostArm.root);
+    armLabGroup.add(solidArm.root, ghostArm.root);
 
     // Arcos luminosos 3D de ángulos θ₁ (base) y θ₂ (codo) sin asignaciones por frame
     const ARC_STEPS = 32;
@@ -843,7 +893,7 @@
 
     const arcA = createAngleArc(0.075, 0x0fc7a3);
     arcA.group.position.set(0, 0.064, 0);
-    workspaceRoot.add(arcA.group);
+    armLabGroup.add(arcA.group);
 
     const arcB = createAngleArc(0.062, 0xff8c42);
     arcB.group.position.set(L1 * CM, 0.040, 0);
@@ -877,7 +927,7 @@
     );
     handleRing.rotation.x = Math.PI / 2;
     handleGroup.add(handleSphere, handleRing);
-    workspaceRoot.add(handleGroup);
+    armLabGroup.add(handleGroup);
 
     const floorTarget = new THREE.Mesh(
       new THREE.RingGeometry(0.014, 0.024, 36),
@@ -885,7 +935,7 @@
     );
     floorTarget.rotation.x = -Math.PI / 2;
     floorTarget.position.y = 0.016;
-    workspaceRoot.add(floorTarget);
+    armLabGroup.add(floorTarget);
 
     // Estela holográfica 3D de la punta
     const MAX_TRAIL = 240;
@@ -897,7 +947,7 @@
       trailGeo,
       new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.85 }),
     );
-    workspaceRoot.add(trailLine);
+    armLabGroup.add(trailLine);
     let trailCount = 0;
 
     function pushTrailPoint(xCm, yCm) {
@@ -928,10 +978,65 @@
       trailGeo.setDrawRange(0, 0);
     }
 
+    // --- Gestor modular de laboratorios (Brazo 2R | Átomo 3D | Red 3D) ---
+    let activeLabId = 'arm';
+    let activeCustomLab = null;
+    const armControlsEl = document.getElementById('arm-controls');
+    const customControlsEl = document.getElementById('custom-lab-controls');
+    const hintBottomEl = document.getElementById('hint-bottom');
+    const labSwitcherBtns = document.querySelectorAll('.lab-switcher button[data-lab]');
+    const metricLabels = [0, 1, 2, 3, 4, 5].map((i) => document.getElementById(`ml-${i}`));
+    const metricValues = ['m-x', 'm-y', 'm-r', 'm-a', 'm-b', 'm-range'].map((id) => document.getElementById(id));
+    const ARM_METRIC_LABELS = ['X', 'Y', 'Radio r', 'θ₁ (a)', 'θ₂ (b)', 'Rango'];
+
+    function setCameraPose(pos, tgt) {
+      camera.position.set(pos[0], pos[1], pos[2]);
+      controls.target.set(tgt[0], tgt[1], tgt[2]);
+      controls.update();
+    }
+
+    function switchLab(nextId) {
+      if (!['arm', 'atom', 'network'].includes(nextId)) return;
+      stopTrajectory();
+      isDragging = false;
+      controls.enabled = true;
+
+      if (activeCustomLab) {
+        workspaceRoot.remove(activeCustomLab.root);
+        activeCustomLab.dispose();
+        activeCustomLab = null;
+      }
+
+      activeLabId = nextId;
+      labSwitcherBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lab === nextId)));
+
+      if (nextId === 'arm') {
+        armLabGroup.visible = true;
+        armControlsEl.hidden = false;
+        customControlsEl.hidden = true;
+        customControlsEl.replaceChildren();
+        ARM_METRIC_LABELS.forEach((lbl, i) => { metricLabels[i].textContent = lbl; });
+        hintBottomEl.textContent = 'Arrastra el nodo naranja o activa Control por cámara: pellizca (pulgar + índice) para mover, haz ✌️ para invertir el codo.';
+        setCameraPose([0.32, 0.56, 0.44], [0.16, 0.05, -0.10]);
+      } else {
+        armLabGroup.visible = false;
+        armControlsEl.hidden = true;
+        customControlsEl.hidden = false;
+        activeCustomLab = nextId === 'atom' ? createAtomLab(THREE) : createNetworkLab(THREE);
+        workspaceRoot.add(activeCustomLab.root);
+        activeCustomLab.renderControls(customControlsEl);
+        hintBottomEl.textContent = activeCustomLab.hintText;
+        setCameraPose(activeCustomLab.defaultCamera.pos, activeCustomLab.defaultCamera.target);
+      }
+    }
+
+    labSwitcherBtns.forEach((b) => { b.onclick = () => switchLab(b.dataset.lab); });
+
     // --- Raycasting y arrastre directo en 3D ---
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     const workPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.096);
+    const labWorkPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.14);
     const hitPoint = new THREE.Vector3();
 
     function updatePointer(ev) {
@@ -942,24 +1047,38 @@
 
     function moveTargetFromRay() {
       raycaster.setFromCamera(pointer, camera);
-      if (raycaster.ray.intersectPlane(workPlane, hitPoint)) {
-        const clamped = clampTargetToArea(hitPoint.x / CM, -hitPoint.z / CM, restrictToBoard);
-        targetX = clamped.x;
-        targetY = clamped.y;
+      if (activeLabId === 'arm') {
+        if (raycaster.ray.intersectPlane(workPlane, hitPoint)) {
+          const clamped = clampTargetToArea(hitPoint.x / CM, -hitPoint.z / CM, restrictToBoard);
+          targetX = clamped.x;
+          targetY = clamped.y;
+        }
+      } else if (activeCustomLab && raycaster.ray.intersectPlane(labWorkPlane, hitPoint)) {
+        activeCustomLab.onGrab(hitPoint.x / CM, -hitPoint.z / CM, true);
       }
     }
 
     renderer.domElement.addEventListener('pointerdown', (ev) => {
       updatePointer(ev);
       raycaster.setFromCamera(pointer, camera);
-      const hitsHandle = raycaster.intersectObject(handleSphere, false).length > 0;
-      const hitsBoard = raycaster.intersectObject(board, false).length > 0;
-      if (hitsHandle || (hitsBoard && ev.button === 0 && !ev.shiftKey && !ev.altKey)) {
-        stopTrajectory();
-        isDragging = true;
-        controls.enabled = false;
-        renderer.domElement.setPointerCapture(ev.pointerId);
-        moveTargetFromRay();
+      if (activeLabId === 'arm') {
+        const hitsHandle = raycaster.intersectObject(handleSphere, false).length > 0;
+        const hitsBoard = raycaster.intersectObject(board, false).length > 0;
+        if (hitsHandle || (hitsBoard && ev.button === 0 && !ev.shiftKey && !ev.altKey)) {
+          stopTrajectory();
+          isDragging = true;
+          controls.enabled = false;
+          renderer.domElement.setPointerCapture(ev.pointerId);
+          moveTargetFromRay();
+        }
+      } else if (activeCustomLab && ev.button === 0 && !ev.shiftKey && !ev.altKey) {
+        const hitsLab = raycaster.intersectObject(activeCustomLab.root, true).length > 0;
+        if (hitsLab) {
+          isDragging = true;
+          controls.enabled = false;
+          renderer.domElement.setPointerCapture(ev.pointerId);
+          moveTargetFromRay();
+        }
       }
     });
 
@@ -969,7 +1088,9 @@
         moveTargetFromRay();
       } else {
         raycaster.setFromCamera(pointer, camera);
-        const hovering = raycaster.intersectObject(handleSphere, false).length > 0;
+        const hovering = activeLabId === 'arm'
+          ? raycaster.intersectObject(handleSphere, false).length > 0
+          : Boolean(activeCustomLab && raycaster.intersectObject(activeCustomLab.root, true).length > 0);
         renderer.domElement.style.cursor = hovering ? 'grab' : 'default';
       }
     });
@@ -978,6 +1099,7 @@
       if (!isDragging) return;
       isDragging = false;
       controls.enabled = true;
+      if (activeCustomLab) activeCustomLab.onGrab(0, 0, false);
       try { renderer.domElement.releasePointerCapture(ev.pointerId); } catch {}
     }
     renderer.domElement.addEventListener('pointerup', endDrag);
@@ -1063,14 +1185,12 @@
     };
     document.getElementById('btn-clear-trail').onclick = clearTrail;
     document.getElementById('btn-top').onclick = () => {
-      camera.position.set(0.18, 0.88, -0.099);
-      controls.target.set(0.18, 0.02, -0.10);
-      controls.update();
+      if (activeCustomLab) setCameraPose(activeCustomLab.topCamera.pos, activeCustomLab.topCamera.target);
+      else setCameraPose([0.18, 0.88, -0.099], [0.18, 0.02, -0.10]);
     };
     document.getElementById('btn-3d').onclick = () => {
-      camera.position.set(0.32, 0.56, 0.44);
-      controls.target.set(0.16, 0.05, -0.10);
-      controls.update();
+      if (activeCustomLab) setCameraPose(activeCustomLab.defaultCamera.pos, activeCustomLab.defaultCamera.target);
+      else setCameraPose([0.32, 0.56, 0.44], [0.16, 0.05, -0.10]);
     };
     btnTheme.onclick = () => {
       isLight = !isLight;
@@ -1159,10 +1279,14 @@
             stopTrajectory();
             xrLocalPt.copy(xrPinchMid);
             workspaceRoot.worldToLocal(xrLocalPt);
-            if (Math.abs(xrLocalPt.y - 0.096) < 0.25) {
-              const clamped = clampTargetToArea(xrLocalPt.x / CM, -xrLocalPt.z / CM, restrictToBoard);
-              targetX = clamped.x;
-              targetY = clamped.y;
+            if (Math.abs(xrLocalPt.y - 0.12) < 0.28) {
+              if (activeLabId === 'arm') {
+                const clamped = clampTargetToArea(xrLocalPt.x / CM, -xrLocalPt.z / CM, restrictToBoard);
+                targetX = clamped.x;
+                targetY = clamped.y;
+              } else if (activeCustomLab) {
+                activeCustomLab.onGrab(xrLocalPt.x / CM, -xrLocalPt.z / CM, true);
+              }
               pinching = true;
             }
           }
@@ -1170,6 +1294,7 @@
           dot.visible = false;
         }
       }
+      if (xrPinching && !pinching && activeCustomLab) activeCustomLab.onGrab(0, 0, false);
       xrPinching = pinching;
       handleSphere.scale.setScalar(pinching ? 1.25 : 1.0);
     }
@@ -1400,36 +1525,46 @@
         stopTrajectory();
         camCursorRing.visible = false;
         camBar.classList.add('pinching');
-        const next = clampTargetToArea(
-          targetX + (aimX - targetX) * 0.35,
-          targetY + (aimY - targetY) * 0.35,
-          restrictToBoard,
-        );
-        targetX = next.x;
-        targetY = next.y;
-        const ikCam = solveIKGeneral(targetX, targetY, L1, L2);
-        const outCam = ikCam.status === 'out-max' || ikCam.status === 'out-min';
-        camState.textContent = outCam ? 'LÍMITE DE ALCANCE' : 'AGARRADO · MOVIENDO';
+        if (activeLabId === 'arm') {
+          const next = clampTargetToArea(
+            targetX + (aimX - targetX) * 0.35,
+            targetY + (aimY - targetY) * 0.35,
+            restrictToBoard,
+          );
+          targetX = next.x;
+          targetY = next.y;
+          const ikCam = solveIKGeneral(targetX, targetY, L1, L2);
+          const outCam = ikCam.status === 'out-max' || ikCam.status === 'out-min';
+          camState.textContent = outCam ? 'LÍMITE DE ALCANCE' : 'AGARRADO · MOVIENDO';
+        } else if (activeCustomLab) {
+          activeCustomLab.onGrab(aimX, aimY, true);
+          camState.textContent = `MANIPULANDO · ${activeCustomLab.name.toUpperCase()}`;
+        }
         handleSphere.scale.setScalar(1.28);
       } else {
+        if (activeCustomLab) activeCustomLab.onGrab(aimX, aimY, false);
         camBar.classList.remove('pinching');
         handleSphere.scale.setScalar(1.0);
         camCursorRing.visible = true;
-        camCursorRing.position.set(aimX * CM, 0.098, -aimY * CM);
+        camCursorRing.position.set(aimX * CM, activeLabId === 'arm' ? 0.098 : 0.14, -aimY * CM);
 
         const now = performance.now();
         if (now > peaceCooldownUntil && isPeaceGesture(lm)) {
           peaceFrames++;
           if (peaceFrames >= 5) {
-            useElbowUp = !useElbowUp;
             peaceCooldownUntil = now + 1200;
             peaceFrames = 0;
-            camState.textContent = '✌️ CODO INVERTIDO';
+            if (activeLabId === 'arm') {
+              useElbowUp = !useElbowUp;
+              camState.textContent = '✌️ CODO INVERTIDO';
+            } else if (activeCustomLab) {
+              camState.textContent = activeCustomLab.onPeaceGesture() || '✌️ ACCIÓN';
+            }
           }
         } else {
           peaceFrames = 0;
           if (now > peaceCooldownUntil - 600) {
-            camState.textContent = 'MANO ABIERTA · ✌️ INVERTIR';
+            camState.textContent = 'MANO ABIERTA · ✌️ ACCIÓN';
           }
         }
       }
@@ -1476,73 +1611,85 @@
         updateCamHands();
       }
 
-      if (activeTraj && !isDragging) {
-        trajPhase = (trajPhase + dt * 0.16) % 1;
-        const pt = sampleTrajectory(activeTraj, trajPhase, L1, L2);
-        const clamped = clampTargetToArea(pt.x, pt.y, restrictToBoard);
-        targetX = clamped.x;
-        targetY = clamped.y;
-      }
+      if (activeLabId === 'arm') {
+        if (activeTraj && !isDragging) {
+          trajPhase = (trajPhase + dt * 0.16) % 1;
+          const pt = sampleTrajectory(activeTraj, trajPhase, L1, L2);
+          const clamped = clampTargetToArea(pt.x, pt.y, restrictToBoard);
+          targetX = clamped.x;
+          targetY = clamped.y;
+        }
 
-      const ik = solveIKGeneral(targetX, targetY, L1, L2);
-      const active = (ik.status === 'two' && useElbowUp) ? ik.sol2 : ik.sol1;
-      const alt = (ik.status === 'two') ? (useElbowUp ? ik.sol1 : ik.sol2) : null;
+        const ik = solveIKGeneral(targetX, targetY, L1, L2);
+        const active = (ik.status === 'two' && useElbowUp) ? ik.sol2 : ik.sol1;
+        const alt = (ik.status === 'two') ? (useElbowUp ? ik.sol1 : ik.sol2) : null;
 
-      curA = lerpAngleRad(curA, (active.a * Math.PI) / 180, smooth);
-      curB = lerpAngleRad(curB, (active.b * Math.PI) / 180, smooth);
-      solidArm.link1Pivot.rotation.y = curA;
-      solidArm.elbowPivot.rotation.y = curB;
-      arcA.setAngle(curA);
-      arcB.setAngle(curB);
+        curA = lerpAngleRad(curA, (active.a * Math.PI) / 180, smooth);
+        curB = lerpAngleRad(curB, (active.b * Math.PI) / 180, smooth);
+        solidArm.link1Pivot.rotation.y = curA;
+        solidArm.elbowPivot.rotation.y = curB;
+        arcA.setAngle(curA);
+        arcB.setAngle(curB);
 
-      // La estela 3D traza únicamente la posición REAL de la punta del brazo (nunca fuera del área ni del alcance)
-      if (isDragging || camPinching || xrPinching || Boolean(activeTraj)) {
-        const tipX = L1 * Math.cos(curA) + L2 * Math.cos(curA + curB);
-        const tipY = L1 * Math.sin(curA) + L2 * Math.sin(curA + curB);
-        const insideBoard = !restrictToBoard || (
-          tipX >= BOARD_BOUNDS.minX - 0.1 && tipX <= BOARD_BOUNDS.maxX + 0.1 &&
-          tipY >= BOARD_BOUNDS.minY - 0.1 && tipY <= BOARD_BOUNDS.maxY + 0.1
-        );
-        if (insideBoard) pushTrailPoint(tipX, tipY);
-      }
+        // La estela 3D traza únicamente la posición REAL de la punta del brazo (nunca fuera del área ni del alcance)
+        if (isDragging || camPinching || xrPinching || Boolean(activeTraj)) {
+          const tipX = L1 * Math.cos(curA) + L2 * Math.cos(curA + curB);
+          const tipY = L1 * Math.sin(curA) + L2 * Math.sin(curA + curB);
+          const insideBoard = !restrictToBoard || (
+            tipX >= BOARD_BOUNDS.minX - 0.1 && tipX <= BOARD_BOUNDS.maxX + 0.1 &&
+            tipY >= BOARD_BOUNDS.minY - 0.1 && tipY <= BOARD_BOUNDS.maxY + 0.1
+          );
+          if (insideBoard) pushTrailPoint(tipX, tipY);
+        }
 
-      ghostArm.root.visible = Boolean(showGhost && alt);
-      if (alt) {
-        curGA = lerpAngleRad(curGA, (alt.a * Math.PI) / 180, smooth);
-        curGB = lerpAngleRad(curGB, (alt.b * Math.PI) / 180, smooth);
-        ghostArm.link1Pivot.rotation.y = curGA;
-        ghostArm.elbowPivot.rotation.y = curGB;
-      }
+        ghostArm.root.visible = Boolean(showGhost && alt);
+        if (alt) {
+          curGA = lerpAngleRad(curGA, (alt.a * Math.PI) / 180, smooth);
+          curGB = lerpAngleRad(curGB, (alt.b * Math.PI) / 180, smooth);
+          ghostArm.link1Pivot.rotation.y = curGA;
+          ghostArm.elbowPivot.rotation.y = curGB;
+        }
 
-      handleGroup.position.set(targetX * CM, 0.096, -targetY * CM);
-      handleRing.rotation.z += dt * 1.4;
-      floorTarget.position.set(targetX * CM, 0.016, -targetY * CM);
+        handleGroup.position.set(targetX * CM, 0.096, -targetY * CM);
+        handleRing.rotation.z += dt * 1.4;
+        floorTarget.position.set(targetX * CM, 0.016, -targetY * CM);
 
-      const outOfBounds = ik.status === 'out-max' || ik.status === 'out-min';
-      outerRing.material.color.setHex(outOfBounds ? 0xfbbf24 : 0x22d3ee);
+        const outOfBounds = ik.status === 'out-max' || ik.status === 'out-min';
+        outerRing.material.color.setHex(outOfBounds ? 0xfbbf24 : 0x22d3ee);
 
-      mX.textContent = targetX.toFixed(1);
-      mY.textContent = targetY.toFixed(1);
-      mR.textContent = ik.r.toFixed(1);
-      mA.textContent = active.a.toFixed(1) + '°';
-      mB.textContent = active.b.toFixed(1) + '°';
-      mRange.textContent = Math.round(ik.rMin) + '–' + Math.round(ik.rMax);
+        mX.textContent = targetX.toFixed(1);
+        mY.textContent = targetY.toFixed(1);
+        mR.textContent = ik.r.toFixed(1);
+        mA.textContent = active.a.toFixed(1) + '°';
+        mB.textContent = active.b.toFixed(1) + '°';
+        mRange.textContent = Math.round(ik.rMin) + '–' + Math.round(ik.rMax);
 
-      if (ik.status === 'two') {
-        statusBar.className = 'status-bar ok';
-        statusBar.textContent = '2 SOLUCIONES · ' + (useElbowUp ? 'CODO ARRIBA' : 'CODO ABAJO');
-      } else if (ik.status === 'singular-max') {
-        statusBar.className = 'status-bar warn';
-        statusBar.textContent = 'SINGULARIDAD · EXTENDIDO (r = ' + ik.rMax + ' cm)';
-      } else if (ik.status === 'singular-min') {
-        statusBar.className = 'status-bar warn';
-        statusBar.textContent = 'SINGULARIDAD · PLEGADO (r = ' + ik.rMin + ' cm)';
-      } else if (ik.status === 'out-min') {
-        statusBar.className = 'status-bar warn';
-        statusBar.textContent = 'ZONA MUERTA INTERIOR · r < ' + ik.rMin + ' cm';
-      } else {
-        statusBar.className = 'status-bar warn';
-        statusBar.textContent = 'FUERA DE ALCANCE · r > ' + ik.rMax + ' cm';
+        if (ik.status === 'two') {
+          statusBar.className = 'status-bar ok';
+          statusBar.textContent = '2 SOLUCIONES · ' + (useElbowUp ? 'CODO ARRIBA' : 'CODO ABAJO');
+        } else if (ik.status === 'singular-max') {
+          statusBar.className = 'status-bar warn';
+          statusBar.textContent = 'SINGULARIDAD · EXTENDIDO (r = ' + ik.rMax + ' cm)';
+        } else if (ik.status === 'singular-min') {
+          statusBar.className = 'status-bar warn';
+          statusBar.textContent = 'SINGULARIDAD · PLEGADO (r = ' + ik.rMin + ' cm)';
+        } else if (ik.status === 'out-min') {
+          statusBar.className = 'status-bar warn';
+          statusBar.textContent = 'ZONA MUERTA INTERIOR · r < ' + ik.rMin + ' cm';
+        } else {
+          statusBar.className = 'status-bar warn';
+          statusBar.textContent = 'FUERA DE ALCANCE · r > ' + ik.rMax + ' cm';
+        }
+      } else if (activeCustomLab) {
+        activeCustomLab.update(dt, clock.elapsedTime);
+        const tel = activeCustomLab.getTelemetry();
+        for (let i = 0; i < 6; i++) {
+          const pair = tel.metrics[i] || ['—', '—'];
+          metricLabels[i].textContent = pair[0];
+          metricValues[i].textContent = pair[1];
+        }
+        statusBar.className = 'status-bar ' + (tel.statusKind || 'ok');
+        statusBar.textContent = tel.status;
       }
 
       if (!xrSession) {
@@ -1565,6 +1712,10 @@
     });
 
     updateRings();
+    const initialLab = new URLSearchParams(location.search).get('lab');
+    if (initialLab && ['arm', 'atom', 'network'].includes(initialLab)) {
+      switchLab(initialLab);
+    }
     renderer.setAnimationLoop(renderFrame);
   </script>
   <script>

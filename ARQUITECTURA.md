@@ -8,11 +8,14 @@ Documento vivo que resume qué hace el proyecto, su arquitectura, stack tecnoló
 
 **Parallax** es un laboratorio educativo web en 3D y Realidad Aumentada (RA) orientado a la enseñanza de robótica plana (brazo 2R de 2 grados de libertad), nacido como piloto independiente propuesto para la UNC.
 
-### Capacidades implementadas (v1.5 — Etapas 1 a 3 + Fases A–D + Primera Entrega PV-00.1 / PV-00.4)
+### Capacidades implementadas (v1.6 — Multi-Lab Holográfico + Realidad Mediada + Hardening)
 - **Práctica 01 · Reto (Cinemática directa):** selector de posturas `A (0°/90°)`, `B (90°/−90°)`, `C (0°/0°)` y comparación simultánea `A+B` (postura B translúcida con `alphaMode: "BLEND"`), seguimiento de progreso (`0/2 → 2/2`) con botón de reinicio, **mini-evaluación de cierre** conectada automáticamente al campo `explica_codo` del registro CSV y leyenda de colores.
 - **Práctica 02 · Ángulos (Espacio de trabajo):** sliders continuos de `a` y `b`, diagrama 2D SVG en tiempo real con alcance máximo $R = 40\text{ cm}$ y generación dinámica de `.glb` en el navegador (`Blob` URL).
 - **Práctica 03 · Cinemática inversa:** selección interactiva de cualquier objetivo `(x, y)` tocando el tablero 2D o con sliders; cálculo analítico de 2 soluciones (codo abajo / codo arriba), comparación dual 3D con objetivo móvil, detección de singularidades (`r = 40 cm`, `r = 0 cm`) y puntos fuera de alcance.
-- **Modo Holograma 3D, WebXR y Control por Manos (`web/holo.html` — Fases A–D):** escena articulada en **Three.js 0.170.0** a 60–90 fps con post-procesado neón (`UnrealBloomPass`), HUD colapsable, **arcos luminosos 3D de $\theta_1$ y $\theta_2$**, arrastre directo en 3D, **trayectorias automáticas** (`Círculo`, `Cuadrado`, `Línea`, `∞ Infinito`) adaptadas a $L_1, L_2 \in [10, 30]\text{ cm}$, brazo fantasma sincronizado, estela 3D, sesión **WebXR `immersive-ar`** con `hit-test` y **Hand Tracking `XRHand`**, y **control por manos con cámara** (**MediaPipe Hand Landmarker 0.10.14** local) con cursor holográfico de mano abierta, pellizco con histéresis y gesto **✌️** para invertir el codo.
+- **Plataforma Multi-Lab Holográfica (`web/holo.html` + `web/labs/`):** motor compartido en **Three.js 0.170.0** (`UnrealBloomPass`), **WebXR `immersive-ar` + `XRHand`** y **MediaPipe Hands** con selector modular en vivo (`?lab=arm|atom|network`):
+  - **🦾 Brazo 2R:** arrastre 3D acotado al tablero (`Límite tablero: ON`), arcos luminosos de $\theta_1$/$\theta_2$, estela fiel al efector real, brazo fantasma, trayectorias automáticas y $L_1, L_2 \in [10, 30]\text{ cm}$.
+  - **⚛️ Átomo 3D (`web/labs/atom.js`):** elementos `H`, `He`, `C`, `O`, `Ne` con núcleo Fibonacci, Bohr 3D y nube de probabilidad orbital ($s/p$), excitación cuántica por arrastre/pellizco y emisión de pulso fotónico ($\Delta E$, $\lambda$).
+  - **🕸️ Red 3D (`web/labs/network.js`):** topología espacial maleable con nodos arrastrables en 3D, enrutamiento óptimo **Dijkstra** en vivo con paquetes luminosos y simulación de fallos de nodo + submodo **Red Neuronal 3D** (`3→4→4→2`) con propagación por capas.
 - **Diagnóstico técnico PV-00.1 (`web/diagnostic.html`):** pruebas en Safari iOS (pensado para iPhone 8 Plus / perfil Lite) de cámara trasera 720p/30fps + valores efectivos, WebGL 2, shader Natural/Focus, Bloom ON/OFF, giroscopio/acelerómetro con `requestPermission()`, MediaPipe CPU/GPU, vista dividida con cuadrícula proporcional, detector de cuadro congelado, benchmarks cronometrados y exportación JSON bajo contrato `parallax.diagnostic.v1`.
 - **Piloto de Mesa AR + DR PV-00.4 (`web/mediated.html`):** seguimiento en tiempo real de una ficha física por segmentación HSV (con muestreo táctil de color y alternativa de toque manual), calibración plana por homografía DLT de 4 esquinas (`web/mediated/homography.js`), validación de 5 puntos independientes (meta mediana ≤ 1,0 cm), modos **Natural** y **Focus (Realidad Disminuida)** aplicados *después* del análisis del cuadro original, y proyección en perspectiva del brazo 2R con $L_1, L_2$ configurables y manejo seguro de pérdida/oclusión (`state: "lost"` sin volver al origen).
 - **PWA ligera (iOS / Android):** icono vectorial `favicon.svg`, `manifest.webmanifest` y metadatos `apple-mobile-web-app-capable` para instalar en pantalla de inicio a pantalla completa.
@@ -52,7 +55,7 @@ flowchart LR
 | Visor 3D y RA (Piloto) | **HTML5 / CSS3 / JS ES6+**, **`@google/model-viewer` 4.x** (`web/view.js`) | Interfaz de las prácticas 01–03, WebXR DOM Overlay, generación dinámica de `.glb` en JS puro, diagrama 2D SVG y QR offline. |
 | Laboratorio Holográfico | **Three.js 0.170.0** (`UnrealBloomPass`) + **WebXR Device API** + **MediaPipe Tasks Vision 0.10.14** (`HandLandmarker`) | Escena articulada en metros reales (`workspaceRoot`), resplandor neón Stark, manipulación 3D, WebXR `XRHand` y control por gestos con cámara 100% local (`web/holo.html`). |
 | Realidad Mediada y Diagnóstico | **ES Modules puros** (`shared/kinematics.js`, `mediated/homography.js`, `mediated/hsv.js`), Canvas 2D, WebGL 2 + GLSL `ShaderMaterial` | Calibración plana DLT de 4 esquinas, segmentación HSV sobre cuadro original, modos Natural/Focus (DR), diagnóstico `parallax.diagnostic.v1` y percepción `parallax.perception.v1`. |
-| Pruebas automatizadas | **Python 3** + **Node.js 22** (`tests/verificar.mjs` — 15 checks) | Validación binaria glTF 2.0, sintaxis JS, exactitud FK/IK, DLT/homografía, HSV + oclusión, CSV RFC 4180 + CWE-1236, matriz QR + esquema URL, auditoría estática XSS/CSP y verificación de cabeceras/CI. |
+| Pruebas automatizadas | **Python 3** + **Node.js 22** (`tests/verificar.mjs` — 17 checks) | Validación binaria glTF 2.0, sintaxis JS, FK/IK, DLT/homografía, HSV + oclusión, CSV + CWE-1236, QR, auditoría estática XSS/CSP, cabeceras/CI, transiciones atómicas y Dijkstra/Red Neuronal. |
 | Seguridad y Privacidad | **CSP estricta por página**, **`_headers` OWASP**, **0 `innerHTML`**, **`SECURITY.md`** | Aislamiento de orígenes externos, `Referrer-Policy: no-referrer`, `Permissions-Policy` (`microphone=()`), protección anti-symlink en ZIP y CI de mínimo privilegio (`permissions: {}`, `persist-credentials: false`). |
 | CI / CD y Hosting | **GitHub Actions** + **GitHub Pages** (`_headers` para Cloudflare Pages) | Verificación automática en `dev`/`main` y publicación HTTPS en `https://iamone-jd.github.io/Parallax/`. |
 
@@ -67,7 +70,7 @@ flowchart LR
 ├── SECURITY.md                      # Política de seguridad, privacidad e inventario CDN
 ├── README.md                        # Documentación general del repositorio
 ├── .github/workflows/ci-pages.yml   # CI mínimo privilegio (main, dev, feat/**) + Pages
-├── tests/verificar.mjs              # 15 pruebas automatizadas (lógica, CV y seguridad)
+├── tests/verificar.mjs              # 17 pruebas automatizadas (lógica, CV, labs y seguridad)
 ├── hardware/PV-00/                  # Evidencia real de diagnóstico (iPhone 8 Plus JSON)
 ├── CABE_2R_UNC.zip                  # Paquete distribuible completo (excluye models/)
 └── CABE_2R_UNC/
@@ -79,7 +82,9 @@ flowchart LR
     ├── LEEME.txt                    # Instrucciones rápidas de aula
     └── web/                         # Carpeta pública desplegada en HTTPS
         ├── index.html               # Prácticas 01, 02 y 03 + mini-evaluación + CSV + QR
-        ├── holo.html                # Laboratorio Holográfico 3D/WebXR/Manos/Trayectorias
+        ├── holo.html                # Plataforma Multi-Lab Holográfica (3D/WebXR/Manos)
+        ├── labs/atom.js             # Laboratorio ⚛️ Átomo 3D (Bohr, nube s/p, fotones)
+        ├── labs/network.js          # Laboratorio 🕸️ Red 3D (Dijkstra + Red Neuronal)
         ├── mediated.html            # Piloto de mesa AR + DR (Natural/Focus + ficha HSV)
         ├── diagnostic.html          # Diagnóstico técnico PV-00.1 (Safari iPhone 8 Plus)
         ├── shared/kinematics.js     # Fuente única de FK/IK 2R y labToWorld (cm -> m)
@@ -109,4 +114,5 @@ flowchart LR
 | **Fase D (Pulido Stark + Trayectorias + PWA)** | Completada | HUD colapsable, arcos luminosos 3D de $\theta_1$/$\theta_2$, trayectorias automáticas (`Círculo`, `Cuadrado`, `Línea`, `∞`), cursor de mano abierta + gesto ✌️ para invertir codo, mini-evaluación conectada a `registro.csv` y soporte PWA (`favicon.svg` + `manifest.webmanifest`). |
 | **Primera Entrega (PV-00.1 + PV-00.4)** | Validada en 8 Plus | Evidencia real en `hardware/PV-00/diagnostico_iphone8plus_2026-12-18.json` (iPhone 8 Plus iOS 16.7.16, batería 100%): `natural` 35.7 FPS, `focus` 31.3 FPS, `arm` 30.3 FPS, `split` 29.4 FPS (p95 ≤ 4 ms, 0 errores); MediaPipe CPU descartado en perfil Lite (6.3 FPS, p95 202 ms). Corregida preservación de aspecto `720×1280` ↔ `1280×720` y Focus DR compatible con Safari iOS 16. |
 | **Hardening de Seguridad (v1.5.2)** | Completada | 0 usos de `innerHTML`/`eval` en `web/`, CSP estricta por página (`<meta>`), cabeceras OWASP en `_headers` (`microphone=()`), defensa CWE-1236 (CSV Formula Injection), validación de esquema en QR, anti-symlink en `construir.py`, CI de mínimo privilegio, `SECURITY.md`, acotamiento del control/estela de `holo.html` al tablero y efector real, y 15/15 pruebas automatizadas en CI. |
+| **Multi-Lab Holográfico (v1.6)** | Completada | Arquitectura modular `web/labs/` en `holo.html` (`🦾 Brazo 2R` \| `⚛️ Átomo` \| `🕸️ Red 3D`) compartiendo Bloom, WebXR y MediaPipe manos; añadidos `labs/atom.js` (5 elementos, nube s/p, fotones) y `labs/network.js` (Dijkstra en vivo, fallos de nodo y Red Neuronal 3D) con 17/17 pruebas en verde. |
 | **Siguiente (Validación 10 min + Ficha física)** | En progreso | Corrida térmica/batería de 10 min en 8 Plus (`charge_end_pct`, `thermal_warning_observed`) y validación de 5 puntos (≤ 1 cm) con ficha física en `web/mediated.html`. |

@@ -488,3 +488,59 @@ if (!secDoc.includes('CWE-1236') || !secDoc.includes('Content-Security-Policy'))
   throw new Error('SECURITY.md incompleto');
 }
 console.log('[PASS] 15. Cabeceras OWASP (_headers), mínimo privilegio CI y SECURITY.md validados');
+
+// 16. Laboratorio Átomo 3D (web/labs/atom.js): elementos, capas y transiciones cuánticas
+const atomMod = await import('../CABE_2R_UNC/web/labs/atom.js');
+if (atomMod.ELEMENTS.length < 5) throw new Error('Se esperaban al menos 5 elementos en atom.js');
+for (const el of atomMod.ELEMENTS) {
+  const sum = el.shells.reduce((a, b) => a + b, 0);
+  if (sum !== el.z) throw new Error(`Suma de electrones de capas != Z en ${el.symbol}`);
+}
+const balmer = atomMod.computeTransition(3, 2);
+if (balmer.type !== 'emission' || Math.abs(balmer.deltaEv - 1.89) > 0.02 || Math.abs(balmer.wavelengthNm - 656) > 3) {
+  throw new Error(`Transición Balmer H-alfa inesperada: ${JSON.stringify(balmer)}`);
+}
+const lyman = atomMod.computeTransition(2, 1);
+if (lyman.type !== 'emission' || Math.abs(lyman.deltaEv - 10.2) > 0.02) {
+  throw new Error(`Transición Lyman inesperada: ${JSON.stringify(lyman)}`);
+}
+const abs13 = atomMod.computeTransition(1, 3);
+if (abs13.type !== 'absorption' || Math.abs(abs13.deltaEv - 12.09) > 0.02) {
+  throw new Error(`Transición absorción 1->3 inesperada: ${JSON.stringify(abs13)}`);
+}
+console.log('[PASS] 16. web/labs/atom.js validado (5 elementos, capas y transiciones Balmer/Lyman)');
+
+// 17. Laboratorio Red 3D (web/labs/network.js): Dijkstra, re-enrutamiento por fallo, partición y Red Neuronal
+const netMod = await import('../CABE_2R_UNC/web/labs/network.js');
+const gNodes = [
+  { id: 0, x: 0, y: 0, z: 0, failed: false },
+  { id: 1, x: 1, y: 0, z: 0, failed: false },
+  { id: 2, x: 1, y: 2, z: 0, failed: false },
+  { id: 3, x: 2, y: 0, z: 0, failed: false },
+];
+const gEdges = [[0, 1], [1, 3], [0, 2], [2, 3]];
+const r1 = netMod.dijkstraShortestPath(gNodes, gEdges, 0, 3);
+if (!r1.reachable || r1.path.join(',') !== '0,1,3' || Math.abs(r1.totalDistance - 2) > 1e-6) {
+  throw new Error(`Dijkstra ruta óptima inesperada: ${JSON.stringify(r1)}`);
+}
+// Simular fallo en nodo 1 -> debe re-enrutar por nodo 2
+gNodes[1].failed = true;
+const r2 = netMod.dijkstraShortestPath(gNodes, gEdges, 0, 3);
+if (!r2.reachable || r2.path.join(',') !== '0,2,3') {
+  throw new Error(`Dijkstra re-enrutamiento tras fallo falló: ${JSON.stringify(r2)}`);
+}
+// Simular fallo también en nodo 2 -> red particionada
+gNodes[2].failed = true;
+const r3 = netMod.dijkstraShortestPath(gNodes, gEdges, 0, 3);
+if (r3.reachable || r3.path.length !== 0) {
+  throw new Error(`Dijkstra debería reportar red particionada: ${JSON.stringify(r3)}`);
+}
+// Verificar propagación neuronal
+const nnOut = netMod.forwardNeuralNet([0.8, 0.2, 0.9], [
+  [{ w: [1, -1, 0.5], bias: 0 }, { w: [-0.5, 1, 1], bias: 0.2 }],
+  [{ w: [1.2, -0.8], bias: -0.1 }, { w: [-0.7, 1.4], bias: 0.1 }],
+]);
+if (nnOut.length !== 3 || nnOut[2].length !== 2 || nnOut[2].some((v) => !(v > 0 && v < 1))) {
+  throw new Error(`forwardNeuralNet inválido: ${JSON.stringify(nnOut)}`);
+}
+console.log('[PASS] 17. web/labs/network.js validado (Dijkstra, re-enrutamiento, partición y Red Neuronal)');
