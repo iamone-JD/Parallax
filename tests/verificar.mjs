@@ -6,6 +6,7 @@
  * Uso: node tests/verificar.mjs
  */
 
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -860,3 +861,42 @@ new vm.Script(holoModBody);
   }
 }
 console.log('[PASS] 21. Sintaxis módulo holo.html y auditoría runtime de ciclo de vida GPU validados (0 fugas geo/mat/tex)');
+
+// 22. Módulo Optical See-Through (web/ost/optics.js) y Salón de Clases + IMU (web/ost/classroom.js)
+const ostOpt = await import('../CABE_2R_UNC/web/ost/optics.js');
+const ostClass = await import('../CABE_2R_UNC/web/ost/classroom.js');
+for (const key of ['off', 'oled_128x64', 'lcd_160x160', 'ips_240x240', 'micro_oled_720p']) {
+  if (!ostOpt.OST_PRESETS[key]) throw new Error(`Falta preset OST ${key}`);
+}
+const cfgIps = ostOpt.createOstConfig({ presetId: 'ips_240x240' });
+if (!cfgIps.active || !cfgIps.mirrorX || !cfgIps.blackBg) {
+  throw new Error(`Preset IPS 240x240 debe activar mirrorX y fondo OLED negro: ${JSON.stringify(cfgIps)}`);
+}
+const mockCanvasStyle = { style: { transform: '', filter: '' } };
+const mockSceneBg = { background: { hex: 0x0B0D10 } };
+ostOpt.applyOstVisuals(mockCanvasStyle, mockSceneBg, { Color: class { constructor(h) { this.hex = h; } } }, cfgIps);
+if (!mockCanvasStyle.style.transform.includes('scale(-1, 1)') || mockSceneBg.background.hex !== 0x000000) {
+  throw new Error('applyOstVisuals debe espejar horizontalmente y fijar fondo #000000');
+}
+const zFront = ostClass.computeZoneCameraPose([0, 0, 0], 1, 'front');
+const zBack = ostClass.computeZoneCameraPose([0, 0, 0], 1, 'back');
+if (!(zFront.pos[2] > 0 && zBack.pos[2] < 0)) {
+  throw new Error('Las zonas B1 Frente y Atrás deben oponerse en el eje Z');
+}
+const imuF = new ostClass.ImuOrientationFilter(0.5);
+imuF.update({ yaw: 170, pitch: 0, roll: 0, tof_mm: 400 });
+const pWrap = imuF.update({ yaw: -170, pitch: 0, roll: 0, tof_mm: 400 });
+if (Math.abs(pWrap.yawDeg - 180) > 1e-3 && Math.abs(pWrap.yawDeg + 180) > 1e-3) {
+  throw new Error(`ImuOrientationFilter no manejó correctamente el cruce ±180°: ${JSON.stringify(pWrap)}`);
+}
+for (const tok of ['OST_PRESETS', 'applyOstVisuals', 'CLASSROOM_ZONES', 'ImuOrientationFilter', 'createClassroomClient', 'ost-reticle']) {
+  if (!holoHtml.includes(tok)) throw new Error(`Falta integración OST/Aula (${tok}) en holo.html`);
+}
+console.log('[PASS] 22. web/ost/optics.js y web/ost/classroom.js validados (Beam Splitter 45°, B1 4 zonas, IMU ±180°)');
+
+// 23. Estación Maestra Python (station/server.py, protocol.py, hand_bridge.py y clientes ESP32-S3/Pi)
+execFileSync('python3', [path.join(root, 'tests/test_station.py')], { stdio: 'inherit' });
+if (!fs.existsSync(path.join(root, 'hardware/ost_glasses/esp32_s3_client/parallax_ost_esp32s3.ino'))) {
+  throw new Error('Falta cliente de referencia ESP32-S3');
+}
+console.log('[PASS] 23. Estación Maestra Python LAN/UDP, simulador IMU y clientes ESP32-S3/Pi Zero 2 W validados');

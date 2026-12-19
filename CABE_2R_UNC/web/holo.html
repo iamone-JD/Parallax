@@ -264,6 +264,79 @@
       font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace;
     }
     body.light .net-input { background: #fff; color: #102a40; }
+    .ost-drawer {
+      margin-top: 10px;
+      border-top: 1px solid var(--border);
+      padding-top: 8px;
+    }
+    .ost-drawer summary {
+      cursor: pointer;
+      font: 700 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: 0.9px;
+      text-transform: uppercase;
+      color: var(--accent);
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .ost-select {
+      width: 100%;
+      padding: 6px 8px;
+      margin-bottom: 8px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(11, 13, 16, 0.86);
+      color: var(--text);
+      font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    body.light .ost-select { background: #fff; color: #102a40; }
+    .lan-pill {
+      font: 600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 5px 8px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      background: rgba(11, 13, 16, 0.55);
+      margin-bottom: 8px;
+    }
+    .lan-pill.online { color: var(--ok); border-color: rgba(52, 211, 153, 0.5); }
+    #ost-reticle {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 9;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #ost-reticle .reticle-box {
+      position: relative;
+      width: 240px;
+      height: 240px;
+      border: 1.5px dashed rgba(0, 255, 136, 0.75);
+      box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
+    }
+    #ost-reticle .reticle-box::before,
+    #ost-reticle .reticle-box::after {
+      content: "";
+      position: absolute;
+      background: rgba(0, 229, 255, 0.8);
+    }
+    #ost-reticle .reticle-box::before {
+      left: 50%; top: 10%; bottom: 10%; width: 1px;
+    }
+    #ost-reticle .reticle-box::after {
+      top: 50%; left: 10%; right: 10%; height: 1px;
+    }
+    #ost-reticle .reticle-label {
+      position: absolute;
+      left: 6px;
+      bottom: 4px;
+      font: 700 10px ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #00ff88;
+    }
     [hidden] { display: none !important; }
     .xr-cta {
       width: 100%;
@@ -478,6 +551,11 @@
 </head>
 <body>
   <div id="stage" aria-label="Escena holográfica 3D interactiva del brazo 2R"></div>
+  <div id="ost-reticle" hidden aria-hidden="true">
+    <div class="reticle-box" id="ost-reticle-box">
+      <span class="reticle-label" id="ost-reticle-label">OST 240×240 · FOCO 45°</span>
+    </div>
+  </div>
 
   <div class="hud-top">
     <div class="brand-pill">
@@ -572,6 +650,62 @@
     </div>
 
     <div id="custom-lab-controls" hidden></div>
+
+    <details class="ost-drawer" id="ost-drawer">
+      <summary><span>👓 Lentes OST &amp; Salón (A/B1/B2)</span><span>▾</span></summary>
+
+      <p class="hud-title">Óptica Beam Splitter 45°</p>
+      <select id="sel-ost-preset" class="ost-select" aria-label="Perfil óptico de micro-pantalla">
+        <option value="off">Monitor normal (OST OFF)</option>
+        <option value="oled_128x64">OLED 0.96" (128×64 · MVP)</option>
+        <option value="lcd_160x160">LCD 0.71" Round (160×160)</option>
+        <option value="ips_240x240">IPS 1.28" (240×240 · ESP32-S3)</option>
+        <option value="micro_oled_720p">Micro-OLED 720p (HDMI)</option>
+      </select>
+      <div class="btn-grid">
+        <button type="button" id="btn-ost-mirror" aria-pressed="false">Espejo 45°: OFF</button>
+        <button type="button" id="btn-ost-black" aria-pressed="false">OLED #000: OFF</button>
+        <button type="button" id="btn-ost-reticle" aria-pressed="false">Mira focal: OFF</button>
+        <button type="button" id="btn-ost-palette">Paleta: PBR</button>
+      </div>
+
+      <p class="hud-title">Salón de Clases (LAN Offline)</p>
+      <div class="lan-pill" id="lan-status">LAN: Autónomo (sin Estación Maestra)</div>
+      <div class="lab-chips" role="group" aria-label="Rol de salón de clases">
+        <button type="button" data-role="solo" aria-pressed="true">Solo</button>
+        <button type="button" data-role="master" aria-pressed="false">Maestro</button>
+        <button type="button" data-role="student" aria-pressed="false">Alumno</button>
+      </div>
+      <div class="lab-chips" role="group" aria-label="Modo de salón de clases">
+        <button type="button" data-cmode="A" aria-pressed="true">Modo A</button>
+        <button type="button" data-cmode="B1" aria-pressed="false">B1 Zonas</button>
+        <button type="button" data-cmode="B2" aria-pressed="false">B2 IMU</button>
+      </div>
+      <div class="btn-grid" id="zone-picker">
+        <button type="button" data-zone="front" aria-pressed="true">Frente</button>
+        <button type="button" data-zone="right" aria-pressed="false">Derecha</button>
+        <button type="button" data-zone="back" aria-pressed="false">Atrás</button>
+        <button type="button" data-zone="left" aria-pressed="false">Izquierda</button>
+      </div>
+      <div class="btn-grid">
+        <button type="button" id="btn-mjpeg-stream" aria-pressed="false">UDP MJPEG: OFF</button>
+        <button type="button" id="btn-imu-demo" aria-pressed="false">Demo IMU B2: OFF</button>
+      </div>
+      <div class="slider-block">
+        <div class="slider-head">
+          <label for="s-imu-yaw">IMU Sim Yaw</label>
+          <strong id="v-imu-yaw">0°</strong>
+        </div>
+        <input id="s-imu-yaw" type="range" min="-180" max="180" step="2" value="0">
+      </div>
+      <div class="slider-block">
+        <div class="slider-head">
+          <label for="s-imu-pitch">IMU Sim Pitch</label>
+          <strong id="v-imu-pitch">0°</strong>
+        </div>
+        <input id="s-imu-pitch" type="range" min="-35" max="35" step="2" value="0">
+      </div>
+    </details>
   </aside>
 
   <div class="cam-pip" id="cam-pip" aria-label="Vista de seguimiento de manos por cámara">
@@ -614,6 +748,19 @@
     import { createMaterialLibrary } from './engine/materials.js';
     import { createAtomLab } from './labs/atom.js';
     import { createNetworkLab } from './labs/network.js';
+    import {
+      OST_PRESETS,
+      createOstConfig,
+      applyOstVisuals,
+      createOstFrameEncoder,
+    } from './ost/optics.js';
+    import {
+      CLASSROOM_ZONES,
+      computeOrbitalCameraPose,
+      computeZoneCameraPose,
+      ImuOrientationFilter,
+      createClassroomClient,
+    } from './ost/classroom.js';
 
     // --- Matemática de Cinemática Inversa General (L1, L2 arbitrarios en cm) ---
     function normDeg(d) {
@@ -1440,7 +1587,7 @@
     btnTheme.onclick = () => {
       isLight = !isLight;
       document.body.classList.toggle('light', isLight);
-      scene.background = new THREE.Color(isLight ? 0xeef3f6 : 0x0B0D10);
+      scene.background = new THREE.Color((ostConfig.active || ostConfig.blackBg) ? 0x000000 : (isLight ? 0xeef3f6 : 0x0B0D10));
       boardMat.color.setHex(isLight ? 0x16314a : 0x071525);
       studioLights.setTheme(isLight);
       btnTheme.textContent = isLight ? 'Tema laboratorio' : 'Tema claro';
@@ -1816,7 +1963,235 @@
       }
     }
 
-    window.addEventListener('beforeunload', stopCamControl);
+    // --- Óptica OST (Beam Splitter 45°) + Salón de Clases (Modos A, B1, B2 + IMU) ---
+    const ostDrawer = document.getElementById('ost-drawer');
+    const selOstPreset = document.getElementById('sel-ost-preset');
+    const btnOstMirror = document.getElementById('btn-ost-mirror');
+    const btnOstBlack = document.getElementById('btn-ost-black');
+    const btnOstReticle = document.getElementById('btn-ost-reticle');
+    const btnOstPalette = document.getElementById('btn-ost-palette');
+    const ostReticleEl = document.getElementById('ost-reticle');
+    const ostReticleBox = document.getElementById('ost-reticle-box');
+    const ostReticleLabel = document.getElementById('ost-reticle-label');
+    const lanStatusEl = document.getElementById('lan-status');
+    const roleBtns = document.querySelectorAll('button[data-role]');
+    const cmodeBtns = document.querySelectorAll('button[data-cmode]');
+    const zoneBtns = document.querySelectorAll('button[data-zone]');
+    const btnMjpegStream = document.getElementById('btn-mjpeg-stream');
+    const btnImuDemo = document.getElementById('btn-imu-demo');
+    const sImuYaw = document.getElementById('s-imu-yaw');
+    const sImuPitch = document.getElementById('s-imu-pitch');
+    const vImuYaw = document.getElementById('v-imu-yaw');
+    const vImuPitch = document.getElementById('v-imu-pitch');
+
+    const PALETTE_CYCLE = ['standard', 'ost_cyan', 'ost_green'];
+    let ostConfig = createOstConfig({
+      presetId: urlParams.get('ost') || 'off',
+      mirrorX: urlParams.has('mirror') ? urlParams.get('mirror') === '1' : undefined,
+    });
+    const ostEncoder = createOstFrameEncoder();
+
+    let classroomRole = ['solo', 'master', 'student'].includes(urlParams.get('role')) ? urlParams.get('role') : 'solo';
+    let classroomMode = ['A', 'B1', 'B2'].includes(urlParams.get('cmode')) ? urlParams.get('cmode') : 'A';
+    let classroomZone = CLASSROOM_ZONES[urlParams.get('zone')] ? urlParams.get('zone') : 'front';
+    let mjpegStreaming = false;
+    let mjpegInFlight = false;
+    let imuDemoActive = false;
+    let lastStatePushMs = 0;
+    let lastFramePushMs = 0;
+    const imuFilter = new ImuOrientationFilter(0.22);
+
+    function getActiveLabOrbitBase() {
+      if (activeLabId === 'arm') {
+        return { target: [0.18, 0.05, -0.10], distance: 0.68 };
+      }
+      if (activeCustomLab && activeCustomLab.defaultCamera) {
+        const p = activeCustomLab.defaultCamera.pos;
+        const t = activeCustomLab.defaultCamera.target;
+        return {
+          target: [t[0], t[1], t[2]],
+          distance: Math.hypot(p[0] - t[0], p[1] - t[1], p[2] - t[2]),
+        };
+      }
+      return { target: [0.18, 0.07, -0.04], distance: 0.70 };
+    }
+
+    function applyOstUiState() {
+      const { preset, palette } = applyOstVisuals(
+        renderer.domElement,
+        scene,
+        THREE,
+        ostConfig,
+        isLight ? 0xeef3f6 : 0x0B0D10,
+      );
+      selOstPreset.value = ostConfig.presetId;
+      btnOstMirror.setAttribute('aria-pressed', String(ostConfig.mirrorX));
+      btnOstMirror.textContent = ostConfig.mirrorX ? 'Espejo 45°: ON' : 'Espejo 45°: OFF';
+      btnOstBlack.setAttribute('aria-pressed', String(ostConfig.blackBg));
+      btnOstBlack.textContent = ostConfig.blackBg ? 'OLED #000: ON' : 'OLED #000: OFF';
+      btnOstReticle.setAttribute('aria-pressed', String(ostConfig.calibrationReticle));
+      btnOstReticle.textContent = ostConfig.calibrationReticle ? 'Mira focal: ON' : 'Mira focal: OFF';
+      btnOstPalette.textContent = 'Paleta: ' + (palette.id === 'standard' ? 'PBR' : (palette.id === 'ost_cyan' ? 'Cian' : 'Verde'));
+
+      ostReticleEl.hidden = !ostConfig.calibrationReticle;
+      if (ostConfig.calibrationReticle) {
+        const w = preset.width > 0 ? Math.min(340, Math.max(150, preset.width)) : 240;
+        const h = preset.height > 0 ? Math.min(260, Math.max(96, preset.height)) : 240;
+        ostReticleBox.style.width = w + 'px';
+        ostReticleBox.style.height = h + 'px';
+        ostReticleLabel.textContent = `${preset.id === 'off' ? 'OST 240×240' : `${preset.width}×${preset.height}`} · ${ostConfig.mirrorX ? 'MIRROR 45°' : 'DIRECTO'}`;
+      }
+    }
+
+    function applyClassroomCameraIfNeeded() {
+      if (xrSession) return;
+      if (classroomMode === 'B1' && (classroomRole === 'student' || classroomRole === 'solo')) {
+        const base = getActiveLabOrbitBase();
+        const pose = computeZoneCameraPose(base.target, base.distance, classroomZone);
+        setCameraPose(pose.pos, pose.target);
+      } else if (classroomMode === 'B2') {
+        const base = getActiveLabOrbitBase();
+        const imuPose = imuFilter.getPose();
+        const pose = computeOrbitalCameraPose(base.target, base.distance, imuPose.yawDeg, imuPose.pitchDeg);
+        setCameraPose(pose.pos, pose.target);
+      }
+    }
+
+    function syncClassroomUi() {
+      roleBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.role === classroomRole)));
+      cmodeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cmode === classroomMode)));
+      zoneBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.zone === classroomZone)));
+      btnMjpegStream.setAttribute('aria-pressed', String(mjpegStreaming));
+      btnMjpegStream.textContent = mjpegStreaming ? 'UDP MJPEG: ON' : 'UDP MJPEG: OFF';
+      btnImuDemo.setAttribute('aria-pressed', String(imuDemoActive));
+      btnImuDemo.textContent = imuDemoActive ? 'Demo IMU B2: ON' : 'Demo IMU B2: OFF';
+    }
+
+    const classroomClient = createClassroomClient({
+      onConnectionChange(isConn, lanAvail) {
+        lanStatusEl.classList.toggle('online', isConn);
+        if (isConn) {
+          lanStatusEl.textContent = `LAN: Conectado (${classroomRole.toUpperCase()} · Modo ${classroomMode})`;
+        } else if (lanAvail) {
+          lanStatusEl.textContent = 'LAN: Estación Maestra detectada (en pausa)';
+        } else {
+          lanStatusEl.textContent = 'LAN: Autónomo (ejecuta station/server.py en red local)';
+        }
+      },
+      onStatus(st) {
+        if (!st) return;
+        const c = st.clients || {};
+        lanStatusEl.classList.add('online');
+        lanStatusEl.textContent = `LAN OK · Modo ${st.mode} · Alumnos:${c.students ?? 0} · IMU:${st.imu_hz ?? 0}Hz`;
+      },
+      onState(st) {
+        if (!st || classroomRole !== 'student') return;
+        if (st.mode && ['A', 'B1', 'B2'].includes(st.mode) && st.mode !== classroomMode) {
+          classroomMode = st.mode;
+          syncClassroomUi();
+        }
+        if (st.lab && st.lab !== activeLabId && ['arm', 'atom', 'network'].includes(st.lab)) {
+          switchLab(st.lab);
+        }
+        if (st.arm && activeLabId === 'arm') {
+          targetX = Number(st.arm.targetX ?? targetX);
+          targetY = Number(st.arm.targetY ?? targetY);
+          useElbowUp = Boolean(st.arm.useElbowUp);
+        }
+        if (classroomMode === 'A' && st.camera && Array.isArray(st.camera.pos) && Array.isArray(st.camera.target)) {
+          setCameraPose(st.camera.pos, st.camera.target);
+        } else if (classroomMode === 'B1') {
+          applyClassroomCameraIfNeeded();
+        }
+      },
+      onImu(sample) {
+        if (!sample || classroomMode !== 'B2') return;
+        const pose = imuFilter.update(sample);
+        vImuYaw.textContent = `${Math.round(pose.yawDeg)}°`;
+        vImuPitch.textContent = `${Math.round(28 - pose.pitchDeg)}°`;
+        applyClassroomCameraIfNeeded();
+      },
+    });
+
+    selOstPreset.onchange = () => {
+      ostConfig = createOstConfig({
+        presetId: selOstPreset.value,
+        calibrationReticle: ostConfig.calibrationReticle,
+      });
+      applyOstUiState();
+    };
+    btnOstMirror.onclick = () => { ostConfig.mirrorX = !ostConfig.mirrorX; applyOstUiState(); };
+    btnOstBlack.onclick = () => { ostConfig.blackBg = !ostConfig.blackBg; applyOstUiState(); };
+    btnOstReticle.onclick = () => { ostConfig.calibrationReticle = !ostConfig.calibrationReticle; applyOstUiState(); };
+    btnOstPalette.onclick = () => {
+      const idx = (PALETTE_CYCLE.indexOf(ostConfig.paletteId) + 1) % PALETTE_CYCLE.length;
+      ostConfig.paletteId = PALETTE_CYCLE[idx];
+      applyOstUiState();
+    };
+
+    roleBtns.forEach((b) => {
+      b.onclick = async () => {
+        classroomRole = b.dataset.role;
+        syncClassroomUi();
+        if (classroomRole === 'solo') classroomClient.disconnect();
+        else await classroomClient.connect(classroomRole, classroomZone);
+      };
+    });
+    cmodeBtns.forEach((b) => {
+      b.onclick = () => {
+        classroomMode = b.dataset.cmode;
+        syncClassroomUi();
+        applyClassroomCameraIfNeeded();
+      };
+    });
+    zoneBtns.forEach((b) => {
+      b.onclick = () => {
+        classroomZone = b.dataset.zone;
+        syncClassroomUi();
+        if (classroomMode === 'B1') applyClassroomCameraIfNeeded();
+        if (classroomRole === 'student') classroomClient.connect('student', classroomZone);
+      };
+    });
+    btnMjpegStream.onclick = () => {
+      mjpegStreaming = !mjpegStreaming;
+      syncClassroomUi();
+    };
+    btnImuDemo.onclick = () => {
+      imuDemoActive = !imuDemoActive;
+      if (imuDemoActive && classroomMode !== 'B2') classroomMode = 'B2';
+      syncClassroomUi();
+    };
+    function applyManualImuSliders() {
+      const yaw = Number(sImuYaw.value);
+      const pitch = Number(sImuPitch.value);
+      vImuYaw.textContent = `${yaw}°`;
+      vImuPitch.textContent = `${pitch}°`;
+      imuFilter.update({ yaw, pitch, roll: 0 });
+      if (classroomMode !== 'B2') {
+        classroomMode = 'B2';
+        syncClassroomUi();
+      }
+      applyClassroomCameraIfNeeded();
+      classroomClient.publishImu({ yaw, pitch, roll: 0, tof_mm: 420 });
+    }
+    sImuYaw.oninput = applyManualImuSliders;
+    sImuPitch.oninput = applyManualImuSliders;
+
+    if (urlParams.has('ost') || urlParams.has('role') || urlParams.has('cmode')) {
+      ostDrawer.open = true;
+    }
+    applyOstUiState();
+    syncClassroomUi();
+    if (classroomRole !== 'solo') {
+      classroomClient.connect(classroomRole, classroomZone);
+    } else {
+      classroomClient.probeLan();
+    }
+
+    window.addEventListener('beforeunload', () => {
+      stopCamControl();
+      classroomClient.disconnect();
+    });
 
     // --- Bucle de animación a 60–90 fps (compatible con WebXR) ---
     let curA = 0, curB = Math.PI / 2;
@@ -1944,6 +2319,12 @@
       }
 
       if (!xrSession) {
+        if (imuDemoActive && classroomMode === 'B2') {
+          const demoYaw = Math.sin(clock.elapsedTime * 0.7) * 55;
+          const demoPitch = Math.sin(clock.elapsedTime * 1.1) * 14;
+          imuFilter.update({ yaw: demoYaw, pitch: demoPitch, roll: 0 });
+          applyClassroomCameraIfNeeded();
+        }
         controls.update();
       }
 
@@ -1951,6 +2332,33 @@
         composer.render();
       } else {
         renderer.render(scene, camera);
+      }
+
+      // Sincronización LAN de Estación Maestra (Estrategia Híbrida JSON + MJPEG/UDP opcional)
+      if (classroomRole === 'master' && classroomClient.isLanAvailable()) {
+        if (nowPerf - lastStatePushMs > 65) {
+          lastStatePushMs = nowPerf;
+          classroomClient.publishState({
+            mode: classroomMode,
+            lab: activeLabId,
+            camera: {
+              pos: [camera.position.x, camera.position.y, camera.position.z],
+              target: [controls.target.x, controls.target.y, controls.target.z],
+            },
+            arm: { targetX, targetY, L1, L2, useElbowUp },
+          });
+        }
+        if (mjpegStreaming && !mjpegInFlight && nowPerf - lastFramePushMs > 55) {
+          lastFramePushMs = nowPerf;
+          mjpegInFlight = true;
+          const zIdx = (CLASSROOM_ZONES[classroomZone] || CLASSROOM_ZONES.front).index;
+          ostEncoder.captureJpegBlob(renderer.domElement, ostConfig).then((blob) => {
+            if (blob) return classroomClient.publishFrame(blob, zIdx);
+            return false;
+          }).finally(() => {
+            mjpegInFlight = false;
+          });
+        }
       }
 
       if (nowPerf - lastPerfUpdate > 450) {

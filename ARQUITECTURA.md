@@ -8,7 +8,10 @@ Documento vivo que resume qué hace el proyecto, su arquitectura, stack tecnoló
 
 **Parallax** es un laboratorio educativo web en 3D y Realidad Aumentada (RA) orientado a la enseñanza de robótica plana (brazo 2R de 2 grados de libertad), nacido como piloto independiente propuesto para la UNC.
 
-### Capacidades implementadas (v2.0 — Parallax Rendering Engine + Network Lab Físico PBR)
+### Capacidades implementadas (v2.1 — Motor PBR + Network Lab Físico + Stack OST & Salón de Clases LAN)
+- **Lentes AR Ópticos (OST 45°) y Salón de Clases (`web/ost/` + `station/` + `hardware/ost_glasses/`):**
+  - **Modo Óptico OST (`web/ost/optics.js`):** presets de micro-pantalla (`OLED 0.96" 128×64`, `LCD 0.71" 160×160`, `IPS 1.28" 240×240 ESP32-S3`, `Micro-OLED 720p HDMI`), fondo negro puro `#000000` (píxeles apagados = transparente en OLED), espejo horizontal (`mirrorX`) para divisor de haz a 45°, paletas fotópicas de alto contraste (cian 70/30 y verde brillante), mira de calibración focal para el riel colimador y codificador MJPEG compacto.
+  - **Salón de Clases Offline (`web/ost/classroom.js` + `station/server.py` + `station/protocol.py`):** Estación Maestra en Python 3 stdlib (0 dependencias externas, 0 Mbps Internet) con 3 canales asíncronos: HTTP/SSE (`TCP_NODELAY`) para **Estrategia Híbrida** (sincronización de estado JSON en KB para 20+ alumnos), receptor **UDP IMU `PXIM`** (24 B a 100–200 Hz, MPU6050 con filtro complementario o BNO085 + ToF) y difusor **UDP/Multicast `PXF1`** de fotogramas MJPEG con descarte inmediato de cuadros atrasados (sin latencia acumulativa). Soporta **Modo A (Guiado)**, **Modo B1 (4 Zonas Fijas)** y **Modo B2 (Espacio Libre IMU, tope de 4 flujos en video puro)** + simulador IMU por software (`station/imu_simulator.py`), puente opcional de cámara fija (`station/hand_bridge.py`) y clientes de referencia para **ESP32-S3** y **Raspberry Pi Zero 2 W**.
 - **Parallax Rendering Engine (`web/engine/`):** capa gráfica PBR compartida sobre Three.js 0.170.0 con **ACES Filmic Tone Mapping**, espacio de color sRGB, entorno IBL procedural vía **PMREM** (`environment.js`, sin HDRI externos, 100% CSP/offline), rig de iluminación de estudio de 3 puntos con sombras suaves `PCFSoftShadowMap` (`lighting.js`), biblioteca reutilizable de materiales PBR con microtexturas procedurales (`materials.js`: aluminio anodizado, acero industrial y cepillado, titanio, ABS técnico, goma, cobre, PCB, vidrio físico con transmisión en BALANCED/ULTRA y alternativa ligera en LITE, tapete ESD), perfiles adaptativos **`LITE` / `BALANCED` / `ULTRA`** con autodetección segura para iPhone 8 Plus / iOS 16 → `LITE`, postprocesamiento selectivo (`UnrealBloomPass` calibrado sin saturación neón), manejo de `webglcontextlost`/`restored` y monitor de métricas GPU en vivo (`FPS`, `p95`, draw calls, triángulos, geometrías y texturas).
 - **Network Lab Físico PBR (`web/labs/network.js` + `web/labs/networking/`):**
   - **Vista Física PBR (por defecto):** banco antiestático ESD (`0.78 × 0.44 m`), **Switch Gigabit gestionado 1U de 8 puertos RJ45** (`SW-CORE-01` con orejas de rack, tornillería hexagonal, rejillas, pines de cobre y LEDs Link/Act independientes por puerto), **dos estaciones de trabajo** (`PC-LAB-01` y `PC-LAB-02` con chasis metálico, ventana de vidrio mostrando PCB interior, monitor con pantalla dinámica de estado y puerto NIC RJ45) y **cables Ethernet Cat6a** manipulables en 3D (`CatmullRomCurve3` + `TubeGeometry` reconstruida únicamente al mover extremos) con restricciones físicas de longitud y snap magnético inteligente (resaltado cian si libre, rojo si ocupado).
@@ -60,7 +63,8 @@ flowchart LR
 | Visor 3D y RA (Piloto) | **HTML5 / CSS3 / JS ES6+**, **`@google/model-viewer` 4.x** (`web/view.js`) | Interfaz de las prácticas 01–03, WebXR DOM Overlay, generación dinámica de `.glb` en JS puro, diagrama 2D SVG y QR offline. |
 | Motor Gráfico PBR & Multi-Lab | **Three.js 0.170.0** (`PMREM`, `ACESFilmic`, `PCFSoftShadowMap`, `UnrealBloomPass` selectivo) + **WebXR Device API** + **MediaPipe Tasks Vision 0.10.14** | `web/engine/` (perfiles `LITE`/`BALANCED`/`ULTRA`, IBL procedural, materiales PBR, telemetría GPU), escena en metros reales (`workspaceRoot`), raycasting 3D directo, WebXR `XRHand` y gestos locales (`web/holo.html`). |
 | Realidad Mediada y Diagnóstico | **ES Modules puros** (`shared/kinematics.js`, `mediated/homography.js`, `mediated/hsv.js`), Canvas 2D, WebGL 2 + GLSL `ShaderMaterial` | Calibración plana DLT de 4 esquinas, segmentación HSV sobre cuadro original, modos Natural/Focus (DR), diagnóstico `parallax.diagnostic.v1` y percepción `parallax.perception.v1`. |
-| Pruebas automatizadas | **Python 3** + **Node.js 22/25** (`tests/verificar.mjs` — 21 checks) | Validación binaria glTF 2.0, sintaxis JS y módulo `holo.html`, FK/IK, DLT/homografía, HSV + oclusión, CSV + CWE-1236, QR, auditoría estática XSS/CSP, cabeceras/CI, transiciones atómicas, Dijkstra/Red Neuronal, perfiles PBR, simulador físico-lógico L1–L3 y ciclo de vida GPU (0 fugas). |
+| Estación Maestra OST & Salón Offline | **Python 3 stdlib** (`station/server.py`, `protocol.py`, `imu_simulator.py`, `hand_bridge.py`) + **UDP `PXIM`/`PXF1`** + **SSE** | Servidor LAN 100% offline (0 Mbps Internet): Modos A, B1 (4 zonas), B2 (IMU 100–200 Hz, tope 4 video / 20+ Híbrido), difusión MJPEG/UDP anti-lag (`239.255.42.1:5006`) y clientes ESP32-S3 / Raspberry Pi Zero 2 W. |
+| Pruebas automatizadas | **Python 3** + **Node.js 22/25** (`tests/verificar.mjs` — 23 checks + `tests/test_station.py`) | Validación binaria glTF 2.0, sintaxis JS y módulo `holo.html`, FK/IK, DLT/homografía, HSV + oclusión, CSV + CWE-1236, QR, auditoría estática XSS/CSP, cabeceras/CI, transiciones atómicas, Dijkstra/Red Neuronal, perfiles PBR, simulador L1–L3, ciclo de vida GPU (0 fugas), óptica OST y loopback HTTP+UDP de la Estación Maestra. |
 | Seguridad y Privacidad | **CSP estricta por página**, **`_headers` OWASP**, **0 `innerHTML`**, **`SECURITY.md`** | Aislamiento de orígenes externos, `Referrer-Policy: no-referrer`, `Permissions-Policy` (`microphone=()`), protección anti-symlink en ZIP y CI de mínimo privilegio (`permissions: {}`, `persist-credentials: false`). |
 | CI / CD y Hosting | **GitHub Actions** + **GitHub Pages** (`_headers` para Cloudflare Pages) | Verificación automática en `dev`/`main` y publicación HTTPS en `https://iamone-jd.github.io/Parallax/`. |
 
@@ -75,8 +79,20 @@ flowchart LR
 ├── SECURITY.md                      # Política de seguridad, privacidad e inventario CDN
 ├── README.md                        # Documentación general del repositorio
 ├── .github/workflows/ci-pages.yml   # CI mínimo privilegio (main, dev, feat/**) + Pages
-├── tests/verificar.mjs              # 21 pruebas automatizadas (lógica, CV, PBR, L1-L3, GPU y seguridad)
-├── hardware/PV-00/                  # Evidencia real de diagnóstico (iPhone 8 Plus JSON)
+├── tests/
+│   ├── verificar.mjs                # 23 pruebas automatizadas (web, CV, PBR, L1-L3, GPU, OST y LAN)
+│   └── test_station.py              # Pruebas unitarias y loopback HTTP+UDP de station/
+├── station/                         # Estación Maestra LAN 100% offline (Python 3 stdlib)
+│   ├── protocol.py                  # Paquetes PXIM/PXF1, filtro MPU6050 y ClassroomHub (A/B1/B2)
+│   ├── server.py                    # Servidor HTTP/SSE + UDP IMU (5005) + UDP/Multicast Video (5006)
+│   ├── imu_simulator.py             # Simulador por software de lentes AR (IMU 100 Hz)
+│   └── hand_bridge.py               # Puente opcional cámara fija USB (OpenCV + MediaPipe)
+├── hardware/
+│   ├── PV-00/                       # Evidencia real de diagnóstico (iPhone 8 Plus JSON)
+│   └── ost_glasses/                 # Clientes y guía óptica Beam Splitter 45° ($35–$85 USD)
+│       ├── README.md                # BOM, calibración de lente colimadora y arranque LAN
+│       ├── esp32_s3_client/         # Sketch Arduino/ESP32-S3 (MPU6050 PXIM + MJPEG UDP PXF1)
+│       └── pi_zero_client/          # Cliente Raspberry Pi Zero 2 W (Kiosk Híbrido + RX PXF1)
 ├── CABE_2R_UNC.zip                  # Paquete distribuible completo (excluye models/)
 └── CABE_2R_UNC/
     ├── generar.py                   # Generador glTF 2.0 (.glb)
@@ -93,6 +109,9 @@ flowchart LR
         │   ├── environment.js       # Entorno IBL procedural de estudio vía PMREM
         │   ├── lighting.js          # ACES Filmic, sombras PCFSoft e iluminación 3 puntos
         │   └── materials.js         # Biblioteca PBR procedural (metales, vidrio, PCB, ESD)
+        ├── ost/
+        │   ├── optics.js            # Presets micro-display, espejo 45°, fondo #000 y MJPEG
+        │   └── classroom.js         # Modos A/B1/B2, filtro IMU ±180° y cliente LAN SSE/fetch
         ├── labs/
         │   ├── atom.js              # Laboratorio ⚛️ Átomo 3D (Bohr, nube s/p, fotones)
         │   ├── network.js           # Laboratorio 🔌 Red PBR + Lógica Dijkstra + Red Neuronal
@@ -131,4 +150,5 @@ flowchart LR
 | **Hardening de Seguridad (v1.5.2)** | Completada | 0 usos de `innerHTML`/`eval` en `web/`, CSP estricta por página (`<meta>`), cabeceras OWASP en `_headers` (`microphone=()`), defensa CWE-1236 (CSV Formula Injection), validación de esquema en QR, anti-symlink en `construir.py`, CI de mínimo privilegio, `SECURITY.md`, acotamiento del control/estela de `holo.html` al tablero y efector real, y 15/15 pruebas automatizadas en CI. |
 | **Multi-Lab Holográfico (v1.6)** | Completada | Arquitectura modular `web/labs/` en `holo.html` (`🦾 Brazo 2R` \| `⚛️ Átomo` \| `🕸️ Red 3D`) compartiendo Bloom, WebXR y MediaPipe manos; añadidos `labs/atom.js` (5 elementos, nube s/p, fotones) y `labs/network.js` (Dijkstra en vivo, fallos de nodo y Red Neuronal 3D) con 17/17 pruebas en verde. |
 | **Fase 1 + Fase 2 (v2.0 — Motor PBR + Network Lab Físico)** | Completada (desplegada en `main`) | Creado **Parallax Rendering Engine** (`web/engine/{performance,environment,lighting,materials}.js`) con PMREM IBL procedural, ACES Filmic, sombras suaves, biblioteca PBR, perfiles `LITE`/`BALANCED`/`ULTRA`, manejo de `webglcontextlost` y monitor GPU. Transformado **Network Lab** (`web/labs/networking/{networkState,devices,cables}.js` + `network.js`) en laboratorio físico 3D con banco ESD, Switch 8P RJ45, 2 PCs con pantalla en vivo, cables Cat6a manipulables con snap inteligente, simulador L1–L3 (ARP, MAC learning, VLAN, IPv4, ICMP, fallos reales) y Packet Journey paso a paso. 21/21 pruebas automatizadas (incluyendo 0 fugas GPU geo/mat/tex) + ZIP 35 archivos. |
+| **Stack Lentes OST & Salón Offline (v2.1)** | Completada | Integrado sobre Parallax sin romper compatibilidad: **Modo Óptico OST 45°** (`web/ost/optics.js`: presets OLED/LCD/IPS/720p, `mirrorX`, fondo negro puro `#000000`, paletas fotópicas cian/verde y mira focal), **Salón de Clases y filtro IMU** (`web/ost/classroom.js`: Modos A, B1 4 zonas y B2 IMU + simulador), **Estación Maestra Python 3 stdlib** (`station/`: HTTP/SSE + UDP IMU `PXIM` 100–200 Hz + UDP/Multicast MJPEG `PXF1` anti-lag + simulador CLI + puente opcional OpenCV/MediaPipe) y clientes de referencia **ESP32-S3** y **Raspberry Pi Zero 2 W** (`hardware/ost_glasses/`). 23/23 pruebas en verde + ZIP 37 archivos. |
 | **Fases 3–6 (Roadmap siguiente)** | Pendiente | **Fase 3:** Atomic Lab inmersivo (densidad electrónica volumétrica/shaders, descomposición didáctica, iones, isótopos y espectroscopía NIST/IUPAC). **Fase 4:** Robotics Lab industrial PBR (eslabones mecanizados, pinza, pick & place, vista explosionada). **Fase 5:** Integración espacial en cámara/realidad mediada. **Fase 6:** Optimización final y validación PV-01 en iPhone 8 Plus (corrida térmica 10 min + validación 5 pts). |
