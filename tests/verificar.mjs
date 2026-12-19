@@ -198,9 +198,22 @@ console.log('[PASS] 6. holo.html solveIKGeneral() + WebXR/XRHand + MediaPipe + B
 const trajStart = holoHtml.indexOf('function sampleTrajectory');
 const trajEnd = holoHtml.indexOf('// --- Estado de la escena ---');
 if (trajStart === -1 || trajEnd === -1) throw new Error('No se encontraron sampleTrajectory/isPeaceGesture');
-const { sampleTrajectory, isPeaceGesture } = new Function(
-  holoHtml.slice(trajStart, trajEnd) + '\nreturn { sampleTrajectory, isPeaceGesture };',
+const { sampleTrajectory, isPeaceGesture, clampTargetToArea } = new Function(
+  holoHtml.slice(trajStart, trajEnd) + '\nreturn { sampleTrajectory, isPeaceGesture, clampTargetToArea };',
 )();
+
+// Validar que clampTargetToArea acota estrictamente al tablero físico (52x32 cm: X[-6,46], Y[-6,26])
+const clampedOut = clampTargetToArea(80, -30, true);
+if (clampedOut.x !== 46 || clampedOut.y !== -6) {
+  throw new Error(`clampTargetToArea (restrict=true) falló: ${JSON.stringify(clampedOut)}`);
+}
+const clampedTop = clampTargetToArea(-20, 50, true);
+if (clampedTop.x !== -6 || clampedTop.y !== 26) {
+  throw new Error(`clampTargetToArea superior falló: ${JSON.stringify(clampedTop)}`);
+}
+if (!holoHtml.includes('pushTrailPoint(tipX, tipY)') || holoHtml.includes('pushTrailPoint(targetX, targetY)')) {
+  throw new Error('La estela 3D debe trazar únicamente tipX/tipY (efector real), nunca targetX/targetY');
+}
 
 for (const [l1, l2] of [[20, 20], [25, 15], [14, 24]]) {
   const rMin = Math.abs(l1 - l2);

@@ -366,7 +366,8 @@
       <button type="button" id="btn-theme">Tema claro</button>
       <button type="button" id="btn-top">Vista superior</button>
       <button type="button" id="btn-3d">Vista 3D</button>
-      <button type="button" id="btn-reset-len" style="grid-column:span 2">Reset longitudes 20 / 20 cm</button>
+      <button type="button" id="btn-bounds" aria-pressed="true">Límite tablero: ON</button>
+      <button type="button" id="btn-reset-len">Reset 20/20</button>
     </div>
 
     <p class="hud-title">Trayectorias automáticas</p>
@@ -556,6 +557,21 @@
       return indexUp && middleUp && ringDown && pinkyDown && spread;
     }
 
+    // Límites físicos exactos del tablero (52 x 32 cm centrado en (20, 10) cm)
+    const BOARD_BOUNDS = { minX: -6, maxX: 46, minY: -6, maxY: 26 };
+    function clampTargetToArea(x, y, restrict = true) {
+      if (restrict) {
+        return {
+          x: Math.max(BOARD_BOUNDS.minX, Math.min(BOARD_BOUNDS.maxX, x)),
+          y: Math.max(BOARD_BOUNDS.minY, Math.min(BOARD_BOUNDS.maxY, y)),
+        };
+      }
+      return {
+        x: Math.max(-45, Math.min(55, x)),
+        y: Math.max(-45, Math.min(45, y)),
+      };
+    }
+
     // --- Estado de la escena ---
     const CM = 0.01;
     let L1 = 20;
@@ -565,9 +581,11 @@
     let useElbowUp = false;
     let showGhost = true;
     let showTrail = true;
+    let restrictToBoard = true;
     let bloomEnabled = true;
     let isLight = false;
     let isDragging = false;
+    let xrPinching = false;
 
     const stage = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -925,9 +943,9 @@
     function moveTargetFromRay() {
       raycaster.setFromCamera(pointer, camera);
       if (raycaster.ray.intersectPlane(workPlane, hitPoint)) {
-        targetX = Math.max(-45, Math.min(55, hitPoint.x / CM));
-        targetY = Math.max(-45, Math.min(45, -hitPoint.z / CM));
-        pushTrailPoint(targetX, targetY);
+        const clamped = clampTargetToArea(hitPoint.x / CM, -hitPoint.z / CM, restrictToBoard);
+        targetX = clamped.x;
+        targetY = clamped.y;
       }
     }
 
@@ -977,6 +995,7 @@
     const btnGhost = document.getElementById('btn-ghost');
     const btnTrail = document.getElementById('btn-trail');
     const btnBloom = document.getElementById('btn-bloom');
+    const btnBounds = document.getElementById('btn-bounds');
     const btnTheme = document.getElementById('btn-theme');
     const btnToggleHud = document.getElementById('btn-toggle-hud');
     const trajButtons = document.querySelectorAll('.traj-grid button[data-traj]');
@@ -1031,6 +1050,16 @@
       bloomEnabled = !bloomEnabled;
       btnBloom.setAttribute('aria-pressed', String(bloomEnabled));
       btnBloom.textContent = bloomEnabled ? 'Bloom: ON' : 'Bloom: OFF';
+    };
+    btnBounds.onclick = () => {
+      restrictToBoard = !restrictToBoard;
+      btnBounds.setAttribute('aria-pressed', String(restrictToBoard));
+      btnBounds.textContent = restrictToBoard ? 'Límite tablero: ON' : 'Límite tablero: OFF';
+      if (restrictToBoard) {
+        const clamped = clampTargetToArea(targetX, targetY, true);
+        targetX = clamped.x;
+        targetY = clamped.y;
+      }
     };
     document.getElementById('btn-clear-trail').onclick = clearTrail;
     document.getElementById('btn-top').onclick = () => {
@@ -1131,9 +1160,9 @@
             xrLocalPt.copy(xrPinchMid);
             workspaceRoot.worldToLocal(xrLocalPt);
             if (Math.abs(xrLocalPt.y - 0.096) < 0.25) {
-              targetX = Math.max(-45, Math.min(55, xrLocalPt.x / CM));
-              targetY = Math.max(-45, Math.min(45, -xrLocalPt.z / CM));
-              pushTrailPoint(targetX, targetY);
+              const clamped = clampTargetToArea(xrLocalPt.x / CM, -xrLocalPt.z / CM, restrictToBoard);
+              targetX = clamped.x;
+              targetY = clamped.y;
               pinching = true;
             }
           }
@@ -1141,6 +1170,7 @@
           dot.visible = false;
         }
       }
+      xrPinching = pinching;
       handleSphere.scale.setScalar(pinching ? 1.25 : 1.0);
     }
 
@@ -1359,18 +1389,27 @@
 
       const midX = 1 - (thumb.x + index.x) * 0.5;
       const midY = 1 - (thumb.y + index.y) * 0.5;
-      const aimX = Math.max(-10, Math.min(48, -10 + midX * 58));
-      const aimY = Math.max(-10, Math.min(32, -10 + midY * 42));
+      const rawAimX = BOARD_BOUNDS.minX + midX * (BOARD_BOUNDS.maxX - BOARD_BOUNDS.minX);
+      const rawAimY = BOARD_BOUNDS.minY + midY * (BOARD_BOUNDS.maxY - BOARD_BOUNDS.minY);
+      const aim = clampTargetToArea(rawAimX, rawAimY, restrictToBoard);
+      const aimX = aim.x;
+      const aimY = aim.y;
 
       if (camPinching) {
         peaceFrames = 0;
         stopTrajectory();
         camCursorRing.visible = false;
         camBar.classList.add('pinching');
-        camState.textContent = 'AGARRADO · MOVIENDO';
-        targetX += (aimX - targetX) * 0.35;
-        targetY += (aimY - targetY) * 0.35;
-        pushTrailPoint(targetX, targetY);
+        const next = clampTargetToArea(
+          targetX + (aimX - targetX) * 0.35,
+          targetY + (aimY - targetY) * 0.35,
+          restrictToBoard,
+        );
+        targetX = next.x;
+        targetY = next.y;
+        const ikCam = solveIKGeneral(targetX, targetY, L1, L2);
+        const outCam = ikCam.status === 'out-max' || ikCam.status === 'out-min';
+        camState.textContent = outCam ? 'LÍMITE DE ALCANCE' : 'AGARRADO · MOVIENDO';
         handleSphere.scale.setScalar(1.28);
       } else {
         camBar.classList.remove('pinching');
@@ -1432,14 +1471,17 @@
           }
         }
         updateXrHands();
+      } else {
+        xrPinching = false;
+        updateCamHands();
       }
 
       if (activeTraj && !isDragging) {
         trajPhase = (trajPhase + dt * 0.16) % 1;
         const pt = sampleTrajectory(activeTraj, trajPhase, L1, L2);
-        targetX = pt.x;
-        targetY = pt.y;
-        pushTrailPoint(targetX, targetY);
+        const clamped = clampTargetToArea(pt.x, pt.y, restrictToBoard);
+        targetX = clamped.x;
+        targetY = clamped.y;
       }
 
       const ik = solveIKGeneral(targetX, targetY, L1, L2);
@@ -1452,6 +1494,17 @@
       solidArm.elbowPivot.rotation.y = curB;
       arcA.setAngle(curA);
       arcB.setAngle(curB);
+
+      // La estela 3D traza únicamente la posición REAL de la punta del brazo (nunca fuera del área ni del alcance)
+      if (isDragging || camPinching || xrPinching || Boolean(activeTraj)) {
+        const tipX = L1 * Math.cos(curA) + L2 * Math.cos(curA + curB);
+        const tipY = L1 * Math.sin(curA) + L2 * Math.sin(curA + curB);
+        const insideBoard = !restrictToBoard || (
+          tipX >= BOARD_BOUNDS.minX - 0.1 && tipX <= BOARD_BOUNDS.maxX + 0.1 &&
+          tipY >= BOARD_BOUNDS.minY - 0.1 && tipY <= BOARD_BOUNDS.maxY + 0.1
+        );
+        if (insideBoard) pushTrailPoint(tipX, tipY);
+      }
 
       ghostArm.root.visible = Boolean(showGhost && alt);
       if (alt) {
@@ -1493,7 +1546,6 @@
       }
 
       if (!xrSession) {
-        updateCamHands();
         controls.update();
       }
 
