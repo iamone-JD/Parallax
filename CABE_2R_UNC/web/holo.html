@@ -6,13 +6,13 @@
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
   <meta name="description" content="Parallax Holo-2R · Laboratorio holográfico 3D manipulable en tiempo real con cinemática inversa y estética Stark.">
-  <meta name="theme-color" content="#040b14">
+  <meta name="theme-color" content="#0B0D10">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Parallax">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="manifest" href="manifest.webmanifest">
-  <title>Parallax • Laboratorio Holográfico 2R</title>
+  <title>Parallax XR • Laboratorios Científicos 3D</title>
   <script type="importmap">
   {
     "imports": {
@@ -23,15 +23,16 @@
   </script>
   <style>
     :root {
-      --bg: #040b14;
-      --panel: rgba(7, 20, 34, 0.78);
-      --border: rgba(34, 211, 238, 0.34);
-      --text: #dff6ff;
-      --muted: #7eb8cf;
-      --accent: #22d3ee;
-      --orange: #ff6a1a;
-      --ok: #34d399;
-      --warn: #fbbf24;
+      --bg: #0B0D10;
+      --surface: #222831;
+      --panel: rgba(15, 19, 25, 0.84);
+      --border: rgba(0, 229, 255, 0.24);
+      --text: #E8EDF2;
+      --muted: #8FA3B5;
+      --accent: #00E5FF;
+      --orange: #FF6A1A;
+      --ok: #34D399;
+      --warn: #FFB020;
     }
     body.light {
       --bg: #eef3f6;
@@ -142,6 +143,127 @@
       margin-bottom: 11px;
     }
     .lab-chips button { flex: 1; min-width: 52px; padding: 6px 6px; font-size: 12px; }
+    .profile-switcher {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      margin-bottom: 8px;
+      background: rgba(34, 40, 49, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+    }
+    .profile-switcher button {
+      padding: 5px 4px;
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      border-color: transparent;
+      background: transparent;
+    }
+    .profile-switcher button[aria-pressed="true"] {
+      background: var(--accent);
+      color: #06121a;
+    }
+    body.light .profile-switcher { background: rgba(16, 42, 64, 0.06); }
+    body.light .profile-switcher button[aria-pressed="true"] { color: #fff; }
+    .perf-strip {
+      font: 600 10.5px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--muted);
+      background: rgba(11, 13, 16, 0.55);
+      border: 1px solid rgba(143, 163, 181, 0.2);
+      border-radius: 9px;
+      padding: 5px 8px;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    body.light .perf-strip { background: rgba(16, 42, 64, 0.04); }
+    .net-card {
+      background: rgba(34, 40, 49, 0.48);
+      border: 1px solid rgba(143, 163, 181, 0.22);
+      border-radius: 11px;
+      padding: 8px 9px;
+      margin-bottom: 10px;
+    }
+    body.light .net-card { background: rgba(16, 42, 64, 0.04); }
+    .net-card-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 5px;
+      flex-wrap: wrap;
+    }
+    .net-badge {
+      font: 700 10px ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 2px 6px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      text-transform: uppercase;
+    }
+    .net-badge.ok { color: var(--ok); border-color: rgba(52, 211, 153, 0.5); }
+    .net-badge.err { color: var(--warn); border-color: rgba(255, 176, 32, 0.55); }
+    .net-badge.idle { color: var(--accent); }
+    .net-step-title {
+      font: 600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--text);
+    }
+    .net-msg {
+      font-size: 11.5px;
+      color: var(--text);
+      margin-bottom: 6px;
+    }
+    .net-hint {
+      font-size: 11px;
+      color: var(--muted);
+      background: rgba(0, 229, 255, 0.06);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 6px 8px;
+      margin-bottom: 10px;
+    }
+    .net-headers {
+      margin: 0;
+      padding: 6px 7px;
+      border-radius: 8px;
+      background: rgba(11, 13, 16, 0.72);
+      color: #b7d3e3;
+      font: 500 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    body.light .net-headers { background: rgba(16, 42, 64, 0.07); color: #102a40; }
+    .port-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+      margin-bottom: 7px;
+    }
+    .port-btn {
+      padding: 5px 2px;
+      font: 700 10px ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .port-btn.up { border-color: rgba(52, 211, 153, 0.6); }
+    .port-btn.down { border-color: rgba(248, 113, 113, 0.6); opacity: 0.78; }
+    .net-form-row {
+      display: grid;
+      grid-template-columns: 64px 1fr;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 6px;
+      font-size: 11.5px;
+    }
+    .net-input {
+      width: 100%;
+      padding: 5px 7px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: rgba(11, 13, 16, 0.78);
+      color: var(--text);
+      font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    body.light .net-input { background: #fff; color: #102a40; }
     [hidden] { display: none !important; }
     .xr-cta {
       width: 100%;
@@ -359,8 +481,8 @@
 
   <div class="hud-top">
     <div class="brand-pill">
-      <b>Parallax // Holo Labs</b>
-      <span class="tag" id="phase-tag">Multi-Lab · 3D + Manos + XR</span>
+      <b>Parallax XR // Labs</b>
+      <span class="tag" id="phase-tag">v2.0 · PBR + Labs + XR</span>
     </div>
     <div class="hud-top-actions">
       <button type="button" class="hud-toggle" id="btn-toggle-hud" aria-expanded="true">Ocultar panel</button>
@@ -371,11 +493,23 @@
   </div>
 
   <aside class="hud-panel" aria-label="Panel de telemetría y control holográfico">
-    <p class="hud-title">Laboratorio holográfico</p>
+    <p class="hud-title">Laboratorio científico</p>
     <div class="lab-switcher" role="group" aria-label="Selector de laboratorio 3D">
       <button type="button" data-lab="arm" aria-pressed="true">🦾 Brazo 2R</button>
       <button type="button" data-lab="atom" aria-pressed="false">⚛️ Átomo</button>
-      <button type="button" data-lab="network" aria-pressed="false">🕸️ Red 3D</button>
+      <button type="button" data-lab="network" aria-pressed="false">🔌 Red PBR</button>
+    </div>
+
+    <p class="hud-title">Perfil gráfico PBR</p>
+    <div class="profile-switcher" role="group" aria-label="Selector de perfil gráfico">
+      <button type="button" data-profile="LITE" aria-pressed="false">LITE</button>
+      <button type="button" data-profile="BALANCED" aria-pressed="true">BALANCED</button>
+      <button type="button" data-profile="ULTRA" aria-pressed="false">ULTRA</button>
+    </div>
+    <div class="perf-strip" id="perf-strip" aria-live="off">
+      <span id="perf-fps">FPS: --</span>
+      <span id="perf-p95">p95: -- ms</span>
+      <span id="perf-gpu">Calls: -- · Tris: --</span>
     </div>
 
     <p class="hud-title">Telemetría en vivo</p>
@@ -469,6 +603,15 @@
     import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
     import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
     import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import {
+      GRAPHICS_PROFILES,
+      detectRecommendedProfile,
+      getProfileConfig,
+      PerformanceMonitor,
+    } from './engine/performance.js';
+    import { createLabEnvironment } from './engine/environment.js';
+    import { configureRenderer, createStudioLighting } from './engine/lighting.js';
+    import { createMaterialLibrary } from './engine/materials.js';
     import { createAtomLab } from './labs/atom.js';
     import { createNetworkLab } from './labs/network.js';
 
@@ -619,6 +762,14 @@
     }
 
     // --- Estado de la escena ---
+    const initStartMs = performance.now();
+    const urlParams = new URLSearchParams(location.search);
+    const reqProfile = (urlParams.get('profile') || '').toUpperCase();
+    let activeProfile = getProfileConfig(
+      GRAPHICS_PROFILES[reqProfile] ? reqProfile : detectRecommendedProfile(),
+    );
+    const perfMon = new PerformanceMonitor(90);
+
     const CM = 0.01;
     let L1 = 20;
     let L2 = 20;
@@ -628,32 +779,61 @@
     let showGhost = true;
     let showTrail = true;
     let restrictToBoard = true;
-    let bloomEnabled = true;
+    let bloomEnabled = Boolean(activeProfile.bloom);
     let isLight = false;
     let isDragging = false;
+    let customLabPointerCaptured = false;
     let xrPinching = false;
 
     const stage = document.getElementById('stage');
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const renderer = new THREE.WebGLRenderer({
+      antialias: activeProfile.antialias,
+      alpha: true,
+      powerPreference: 'high-performance',
+    });
+    configureRenderer(THREE, renderer, activeProfile);
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.xr.enabled = true;
     stage.appendChild(renderer.domElement);
 
+    renderer.domElement.addEventListener('webglcontextlost', (ev) => {
+      ev.preventDefault();
+      perfMon.recordContextLoss();
+      const sb = document.getElementById('status-bar');
+      if (sb) {
+        sb.className = 'status-bar warn';
+        sb.textContent = 'CONTEXTO WEBGL PERDIDO · REINTENTANDO';
+      }
+    });
+    renderer.domElement.addEventListener('webglcontextrestored', () => {
+      const sb = document.getElementById('status-bar');
+      if (sb) {
+        sb.className = 'status-bar ok';
+        sb.textContent = 'CONTEXTO WEBGL RESTAURADO';
+      }
+    });
+
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x040b14);
+    scene.background = new THREE.Color(0x0B0D10);
+
+    const labEnv = createLabEnvironment(THREE, renderer);
+    scene.environment = labEnv.texture;
+    scene.environmentIntensity = activeProfile.envIntensity;
+
+    let materialLib = createMaterialLibrary(THREE, activeProfile);
 
     const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.02, 20);
     camera.position.set(0.32, 0.56, 0.44);
 
-    // Post-procesado holográfico Stark (UnrealBloomPass; se desactiva en WebXR y tema claro)
+    // Post-procesado selectivo (evita saturación de neón; apagado en LITE, WebXR y tema claro)
     const composer = new EffectComposer(renderer);
+    composer.setPixelRatio(renderer.getPixelRatio());
     composer.addPass(new RenderPass(scene, camera));
     const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.55,
-      0.45,
-      0.35,
+      activeProfile.bloomStrength || 0.22,
+      activeProfile.bloomRadius || 0.35,
+      activeProfile.bloomThreshold || 0.84,
     );
     composer.addPass(bloomPass);
 
@@ -661,19 +841,12 @@
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
     controls.target.set(0.16, 0.05, -0.10);
-    controls.minDistance = 0.25;
-    controls.maxDistance = 2.2;
+    controls.minDistance = 0.22;
+    controls.maxDistance = 2.4;
     controls.update();
 
-    // Luces
-    const hemi = new THREE.HemisphereLight(0x88eeff, 0x091526, 0.9);
-    scene.add(hemi);
-    const dir = new THREE.DirectionalLight(0xffffff, 1.15);
-    dir.position.set(0.6, 1.2, 0.7);
-    scene.add(dir);
-    const rim = new THREE.PointLight(0x22d3ee, 0.8, 2.5);
-    rim.position.set(-0.3, 0.5, -0.4);
-    scene.add(rim);
+    // Iluminación de estudio de 3 puntos + sombras suaves calibradas por perfil
+    const studioLights = createStudioLighting(THREE, scene, activeProfile);
 
     // Raíz espacial en metros reales (lista para anclaje WebXR en Fase B)
     const workspaceRoot = new THREE.Group();
@@ -1022,7 +1195,9 @@
         armLabGroup.visible = false;
         armControlsEl.hidden = true;
         customControlsEl.hidden = false;
-        activeCustomLab = nextId === 'atom' ? createAtomLab(THREE) : createNetworkLab(THREE);
+        activeCustomLab = nextId === 'atom'
+          ? createAtomLab(THREE, { mats: materialLib, profile: activeProfile })
+          : createNetworkLab(THREE, { mats: materialLib, profile: activeProfile });
         workspaceRoot.add(activeCustomLab.root);
         activeCustomLab.renderControls(customControlsEl);
         hintBottomEl.textContent = activeCustomLab.hintText;
@@ -1053,6 +1228,8 @@
           targetX = clamped.x;
           targetY = clamped.y;
         }
+      } else if (customLabPointerCaptured && activeCustomLab && activeCustomLab.onPointerMove) {
+        activeCustomLab.onPointerMove(raycaster);
       } else if (activeCustomLab && raycaster.ray.intersectPlane(labWorkPlane, hitPoint)) {
         activeCustomLab.onGrab(hitPoint.x / CM, -hitPoint.z / CM, true);
       }
@@ -1061,20 +1238,34 @@
     renderer.domElement.addEventListener('pointerdown', (ev) => {
       updatePointer(ev);
       raycaster.setFromCamera(pointer, camera);
+      const isPrimary = ev.button === 0 && !ev.shiftKey && !ev.altKey;
       if (activeLabId === 'arm') {
         const hitsHandle = raycaster.intersectObject(handleSphere, false).length > 0;
         const hitsBoard = raycaster.intersectObject(board, false).length > 0;
-        if (hitsHandle || (hitsBoard && ev.button === 0 && !ev.shiftKey && !ev.altKey)) {
+        if (hitsHandle || (hitsBoard && isPrimary)) {
           stopTrajectory();
           isDragging = true;
           controls.enabled = false;
           renderer.domElement.setPointerCapture(ev.pointerId);
           moveTargetFromRay();
         }
-      } else if (activeCustomLab && ev.button === 0 && !ev.shiftKey && !ev.altKey) {
-        const hitsLab = raycaster.intersectObject(activeCustomLab.root, true).length > 0;
-        if (hitsLab) {
+      } else if (activeCustomLab) {
+        if (typeof activeCustomLab.onPointerDown === 'function') {
+          const res = activeCustomLab.onPointerDown(raycaster, isPrimary);
+          if (res && res.handled) {
+            if (res.captured) {
+              isDragging = true;
+              customLabPointerCaptured = true;
+              controls.enabled = false;
+              renderer.domElement.style.cursor = res.cursor || 'grabbing';
+              renderer.domElement.setPointerCapture(ev.pointerId);
+            }
+            return;
+          }
+        }
+        if (isPrimary && raycaster.intersectObject(activeCustomLab.root, true).length > 0) {
           isDragging = true;
+          customLabPointerCaptured = false;
           controls.enabled = false;
           renderer.domElement.setPointerCapture(ev.pointerId);
           moveTargetFromRay();
@@ -1088,10 +1279,21 @@
         moveTargetFromRay();
       } else {
         raycaster.setFromCamera(pointer, camera);
-        const hovering = activeLabId === 'arm'
-          ? raycaster.intersectObject(handleSphere, false).length > 0
-          : Boolean(activeCustomLab && raycaster.intersectObject(activeCustomLab.root, true).length > 0);
-        renderer.domElement.style.cursor = hovering ? 'grab' : 'default';
+        if (activeLabId === 'arm') {
+          const hovering = raycaster.intersectObject(handleSphere, false).length > 0;
+          renderer.domElement.style.cursor = hovering ? 'grab' : 'default';
+        } else if (activeCustomLab && typeof activeCustomLab.onPointerHover === 'function') {
+          const customCursor = activeCustomLab.onPointerHover(raycaster);
+          if (customCursor !== null) {
+            renderer.domElement.style.cursor = customCursor;
+          } else {
+            const hovering = raycaster.intersectObject(activeCustomLab.root, true).length > 0;
+            renderer.domElement.style.cursor = hovering ? 'grab' : 'default';
+          }
+        } else {
+          const hovering = Boolean(activeCustomLab && raycaster.intersectObject(activeCustomLab.root, true).length > 0);
+          renderer.domElement.style.cursor = hovering ? 'grab' : 'default';
+        }
       }
     });
 
@@ -1099,7 +1301,15 @@
       if (!isDragging) return;
       isDragging = false;
       controls.enabled = true;
-      if (activeCustomLab) activeCustomLab.onGrab(0, 0, false);
+      renderer.domElement.style.cursor = 'default';
+      if (activeCustomLab) {
+        if (customLabPointerCaptured && typeof activeCustomLab.onPointerUp === 'function') {
+          activeCustomLab.onPointerUp();
+        } else {
+          activeCustomLab.onGrab(0, 0, false);
+        }
+      }
+      customLabPointerCaptured = false;
       try { renderer.domElement.releasePointerCapture(ev.pointerId); } catch {}
     }
     renderer.domElement.addEventListener('pointerup', endDrag);
@@ -1120,7 +1330,42 @@
     const btnBounds = document.getElementById('btn-bounds');
     const btnTheme = document.getElementById('btn-theme');
     const btnToggleHud = document.getElementById('btn-toggle-hud');
+    const profileBtns = document.querySelectorAll('.profile-switcher button[data-profile]');
+    const perfFpsEl = document.getElementById('perf-fps');
+    const perfP95El = document.getElementById('perf-p95');
+    const perfGpuEl = document.getElementById('perf-gpu');
     const trajButtons = document.querySelectorAll('.traj-grid button[data-traj]');
+
+    function syncProfileButtons() {
+      profileBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.profile === activeProfile.id)));
+      btnBloom.setAttribute('aria-pressed', String(bloomEnabled));
+      btnBloom.textContent = bloomEnabled ? 'Bloom: ON' : 'Bloom: OFF';
+    }
+
+    function applyGraphicsProfile(profileId) {
+      const nextProfile = getProfileConfig(profileId);
+      activeProfile = nextProfile;
+      configureRenderer(THREE, renderer, activeProfile);
+      composer.setPixelRatio(renderer.getPixelRatio());
+      studioLights.applyProfile(activeProfile);
+      bloomEnabled = Boolean(activeProfile.bloom);
+      bloomPass.strength = activeProfile.bloomStrength || 0.22;
+      bloomPass.radius = activeProfile.bloomRadius || 0.35;
+      bloomPass.threshold = activeProfile.bloomThreshold || 0.84;
+
+      const prevMats = materialLib;
+      materialLib = createMaterialLibrary(THREE, activeProfile);
+      if (activeCustomLab && typeof activeCustomLab.applyProfile === 'function') {
+        activeCustomLab.applyProfile(activeProfile, materialLib);
+      }
+      prevMats.dispose();
+      syncProfileButtons();
+    }
+
+    profileBtns.forEach((b) => {
+      b.onclick = () => applyGraphicsProfile(b.dataset.profile);
+    });
+    syncProfileButtons();
     const sL1 = document.getElementById('s-l1');
     const sL2 = document.getElementById('s-l2');
     const vL1 = document.getElementById('v-l1');
@@ -1195,9 +1440,10 @@
     btnTheme.onclick = () => {
       isLight = !isLight;
       document.body.classList.toggle('light', isLight);
-      scene.background = new THREE.Color(isLight ? 0xeef3f6 : 0x040b14);
+      scene.background = new THREE.Color(isLight ? 0xeef3f6 : 0x0B0D10);
       boardMat.color.setHex(isLight ? 0x16314a : 0x071525);
-      btnTheme.textContent = isLight ? 'Tema holograma' : 'Tema claro';
+      studioLights.setTheme(isLight);
+      btnTheme.textContent = isLight ? 'Tema laboratorio' : 'Tema claro';
     };
     function applyLinkSliders() {
       L1 = Number(sL1.value);
@@ -1352,12 +1598,12 @@
           reticle.visible = false;
           pinchDots.forEach((d) => { d.visible = false; });
           document.body.classList.remove('xr-active');
-          scene.background = new THREE.Color(isLight ? 0xeef3f6 : 0x040b14);
+          scene.background = new THREE.Color(isLight ? 0xeef3f6 : 0x0B0D10);
           workspaceRoot.position.set(0, 0, 0);
           workspaceRoot.visible = true;
           controls.enabled = true;
           btnXr.textContent = '✦ Entrar en RA / Gafas (WebXR)';
-          phaseTag.textContent = 'Fase D · Stark + Trayectorias';
+          phaseTag.textContent = 'v2.0 · PBR + Labs + XR';
         });
 
         renderer.xr.setReferenceSpaceType('local-floor');
@@ -1575,9 +1821,14 @@
     // --- Bucle de animación a 60–90 fps (compatible con WebXR) ---
     let curA = 0, curB = Math.PI / 2;
     let curGA = Math.PI / 2, curGB = -Math.PI / 2;
+    let lastPerfUpdate = 0;
+    let lastFrameTs = performance.now();
     const clock = new THREE.Clock();
 
     function renderFrame(_time, frame) {
+      const nowPerf = performance.now();
+      perfMon.recordFrame(nowPerf - lastFrameTs);
+      lastFrameTs = nowPerf;
       const dt = Math.min(clock.getDelta(), 0.05);
       const smooth = 1 - Math.exp(-16 * dt);
 
@@ -1701,6 +1952,14 @@
       } else {
         renderer.render(scene, camera);
       }
+
+      if (nowPerf - lastPerfUpdate > 450) {
+        lastPerfUpdate = nowPerf;
+        const snap = perfMon.getSnapshot(renderer);
+        perfFpsEl.textContent = `FPS: ${snap.fps.toFixed(0)}`;
+        perfP95El.textContent = `p95: ${snap.frameMsP95.toFixed(1)} ms`;
+        perfGpuEl.textContent = `Calls: ${snap.drawCalls} · Tris: ${snap.triangles} · G:${snap.geometries} T:${snap.textures}`;
+      }
     }
 
     window.addEventListener('resize', () => {
@@ -1712,10 +1971,11 @@
     });
 
     updateRings();
-    const initialLab = new URLSearchParams(location.search).get('lab');
+    const initialLab = urlParams.get('lab');
     if (initialLab && ['arm', 'atom', 'network'].includes(initialLab)) {
       switchLab(initialLab);
     }
+    perfMon.recordLoadTime(performance.now() - initStartMs);
     renderer.setAnimationLoop(renderFrame);
   </script>
   <script>

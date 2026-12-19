@@ -544,3 +544,162 @@ if (nnOut.length !== 3 || nnOut[2].length !== 2 || nnOut[2].some((v) => !(v > 0 
   throw new Error(`forwardNeuralNet inválido: ${JSON.stringify(nnOut)}`);
 }
 console.log('[PASS] 17. web/labs/network.js validado (Dijkstra, re-enrutamiento, partición y Red Neuronal)');
+
+// 18. Parallax Rendering Engine: perfiles gráficos (LITE/BALANCED/ULTRA) y monitor GPU
+const perfMod = await import('../CABE_2R_UNC/web/engine/performance.js');
+if (!perfMod.GRAPHICS_PROFILES.LITE || !perfMod.GRAPHICS_PROFILES.BALANCED || !perfMod.GRAPHICS_PROFILES.ULTRA) {
+  throw new Error('Faltan perfiles gráficos LITE/BALANCED/ULTRA');
+}
+if (perfMod.GRAPHICS_PROFILES.LITE.shadows || perfMod.GRAPHICS_PROFILES.LITE.bloom || perfMod.GRAPHICS_PROFILES.LITE.physicalGlass) {
+  throw new Error('Perfil LITE no debe activar sombras, bloom ni vidrio physical');
+}
+const iphone8Profile = perfMod.detectRecommendedProfile({
+  userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_7_16 like Mac OS X) AppleWebKit/605.1.15',
+  hardwareConcurrency: 6,
+});
+if (iphone8Profile !== 'LITE') throw new Error(`iPhone 8 Plus / iOS 16 debe mapear a LITE, devolvió ${iphone8Profile}`);
+const desktopProfile = perfMod.detectRecommendedProfile({
+  userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0',
+  hardwareConcurrency: 12,
+  deviceMemory: 16,
+});
+if (desktopProfile !== 'ULTRA') throw new Error(`Escritorio 12 hilos / 16 GB debe mapear a ULTRA, devolvió ${desktopProfile}`);
+const pm = new perfMod.PerformanceMonitor(20);
+pm.recordLoadTime(124.5);
+for (const ms of [16.5, 16.7, 16.6, 17.0, 22.0, 16.6, 16.8, 16.5, 16.7, 16.9]) pm.recordFrame(ms);
+pm.recordContextLoss();
+const snap = pm.getSnapshot({ info: { render: { calls: 42, triangles: 3800 }, memory: { geometries: 28, textures: 8 } } });
+if (snap.fps < 50 || snap.frameMsP95 < 17 || snap.drawCalls !== 42 || snap.contextLosses !== 1) {
+  throw new Error(`Snapshot PerformanceMonitor inesperado: ${JSON.stringify(snap)}`);
+}
+console.log('[PASS] 18. Parallax Rendering Engine validado (LITE/BALANCED/ULTRA, detección iPhone 8 Plus y PerformanceMonitor)');
+
+// 19. Simulador físico-lógico de red (L1-L3): cableado, puerto ocupado, ARP, MAC learning, VLAN, fallos y recuperación
+const netStateMod = await import('../CABE_2R_UNC/web/labs/networking/networkState.js');
+if (netStateMod.parseIpv4('192.168.10.10') === null || netStateMod.parseIpv4('999.1.1.1') !== null) {
+  throw new Error('parseIpv4 falló validación básica');
+}
+if (!netStateMod.isValidSubnetMask('255.255.255.0') || netStateMod.isValidSubnetMask('255.0.255.0')) {
+  throw new Error('isValidSubnetMask falló validación');
+}
+const ns = new netStateMod.NetworkSimulationState();
+ns.installSwitch('sw1', { label: 'SW-CORE-01' });
+ns.installWorkstation('pc1', { label: 'PC-LAB-01', ip: '192.168.10.10', mask: '255.255.255.0' });
+ns.installWorkstation('pc2', { label: 'PC-LAB-02', ip: '192.168.10.20', mask: '255.255.255.0' });
+const cab1 = ns.addCable({ label: 'Cat6a Cyan' });
+const cab2 = ns.addCable({ label: 'Cat6a Amber' });
+const cab3 = ns.addCable({ label: 'Cat6a Extra' });
+
+// Ping sin cables debe fallar con LINK_DOWN (nunca éxito artificial)
+if (ns.simulatePing('pc1', '192.168.10.20').code !== 'LINK_DOWN') {
+  throw new Error('Ping sin cables debe fallar con LINK_DOWN');
+}
+// Conectar cables físicamente a puertos individuales
+ns.connectCableEnd(cab1.id, 'endA', 'pc1:eth0');
+ns.connectCableEnd(cab1.id, 'endB', 'sw1:eth1');
+ns.connectCableEnd(cab2.id, 'endA', 'pc2:eth0');
+ns.connectCableEnd(cab2.id, 'endB', 'sw1:eth2');
+if (!ns.ports.get('pc1:eth0').linkUp || !ns.ports.get('sw1:eth1').linkUp || !ns.ports.get('sw1:eth2').linkUp) {
+  throw new Error('Los enlaces deberían subir tras conectar ambos extremos');
+}
+// Puerto ocupado debe rechazar un segundo conector
+const occRes = ns.connectCableEnd(cab3.id, 'endA', 'sw1:eth1');
+if (occRes.ok || occRes.code !== 'PORT_OCCUPIED') {
+  throw new Error(`Puerto ocupado debe devolver PORT_OCCUPIED: ${JSON.stringify(occRes)}`);
+}
+// Primer Ping: debe ejecutar ARP + aprendizaje MAC + ICMP Echo Request/Reply
+const ping1 = ns.simulatePing('pc1', '192.168.10.20');
+if (!ping1.ok || !ping1.usedArp || ping1.steps.length < 8) {
+  throw new Error(`Primer ping debería resolver ARP y completar 8 saltos: ${JSON.stringify(ping1)}`);
+}
+if (Object.keys(ns.devices.get('sw1').macTable).length !== 2) {
+  throw new Error('El switch debe aprender las 2 direcciones MAC tras el tráfico');
+}
+// Segundo Ping: ARP en caché
+const ping2 = ns.simulatePing('pc1', '192.168.10.20');
+if (!ping2.ok || ping2.usedArp || ping2.steps.length !== 4) {
+  throw new Error(`Segundo ping debe usar caché ARP (4 saltos): ${JSON.stringify(ping2)}`);
+}
+// Fallo de subred
+ns.configureHostIp('pc2', '192.168.99.20', '255.255.255.0');
+if (ns.simulatePing('pc1', '192.168.99.20').code !== 'SUBNET_MISMATCH') {
+  throw new Error('Ping a otra subred sin router debe devolver SUBNET_MISMATCH');
+}
+// Fallo de IP duplicada
+ns.configureHostIp('pc2', '192.168.10.10', '255.255.255.0');
+if (ns.simulatePing('pc1', '192.168.10.10').code !== 'IP_CONFLICT') {
+  throw new Error('IP duplicada debe devolver IP_CONFLICT');
+}
+ns.configureHostIp('pc2', '192.168.10.20', '255.255.255.0');
+// Fallo de VLAN incompatible
+ns.setPortVlan('sw1:eth2', 10);
+if (ns.simulatePing('pc1', '192.168.10.20').code !== 'VLAN_MISMATCH') {
+  throw new Error('VLAN incompatible debe devolver VLAN_MISMATCH');
+}
+ns.setPortVlan('sw1:eth2', 1);
+// Fallo de puerto deshabilitado
+ns.setPortAdmin('sw1:eth1', false);
+if (ns.simulatePing('pc1', '192.168.10.20').code !== 'PORT_ADMIN_DOWN') {
+  throw new Error('Puerto deshabilitado debe devolver PORT_ADMIN_DOWN');
+}
+ns.setPortAdmin('sw1:eth1', true);
+// Fallo de switch apagado
+ns.setDevicePower('sw1', false);
+if (ns.simulatePing('pc1', '192.168.10.20').code !== 'DEVICE_OFF') {
+  throw new Error('Switch apagado debe devolver DEVICE_OFF');
+}
+ns.setDevicePower('sw1', true);
+// Desconectar cable, verificar pérdida de enlace y reconectar en otro puerto del switch
+ns.disconnectCableEnd(cab1.id, 'endB');
+if (ns.ports.get('pc1:eth0').linkUp || ns.simulatePing('pc1', '192.168.10.20').code !== 'LINK_DOWN') {
+  throw new Error('Desconectar cable debe tumbar el enlace y devolver LINK_DOWN');
+}
+ns.connectCableEnd(cab1.id, 'endB', 'sw1:eth3');
+if (!ns.simulatePing('pc1', '192.168.10.20').ok) {
+  throw new Error('Reconectar el cable en sw1:eth3 debe recuperar conectividad');
+}
+// Undo/Redo + serialización
+const snapJson = ns.serialize();
+ns.undo();
+if (ns.ports.get('sw1:eth3').occupiedBy !== null) throw new Error('undo() debería revertir la conexión en sw1:eth3');
+ns.redo();
+if (ns.ports.get('sw1:eth3').occupiedBy === null) throw new Error('redo() debería restaurar la conexión en sw1:eth3');
+if (snapJson.schema !== 'parallax.network.v2' || snapJson.devices.length !== 3) {
+  throw new Error('serialize() devolvió esquema inesperado');
+}
+console.log('[PASS] 19. web/labs/networking/networkState.js validado (L1-L3, ARP, MAC learning, VLAN, fallos y undo/redo)');
+
+// 20. Integración ESM de módulos PBR (engine/*, devices.js, cables.js) y contrato de holo.html / network.js
+await import('../CABE_2R_UNC/web/engine/environment.js');
+await import('../CABE_2R_UNC/web/engine/lighting.js');
+await import('../CABE_2R_UNC/web/engine/materials.js');
+await import('../CABE_2R_UNC/web/labs/networking/devices.js');
+await import('../CABE_2R_UNC/web/labs/networking/cables.js');
+for (const tok of [
+  'createLabEnvironment',
+  'createMaterialLibrary',
+  'createStudioLighting',
+  'configureRenderer',
+  'GRAPHICS_PROFILES',
+  'PerformanceMonitor',
+  'webglcontextlost',
+  'applyGraphicsProfile',
+  'onPointerDown',
+]) {
+  if (!holoHtml.includes(tok)) throw new Error(`Falta integración Fase 1/2 (${tok}) en holo.html`);
+}
+const netSrc = fs.readFileSync(path.join(root, 'CABE_2R_UNC/web/labs/network.js'), 'utf8');
+for (const tok of [
+  'NetworkSimulationState',
+  'buildWorkbench3D',
+  'buildSwitch3D',
+  'buildWorkstation3D',
+  'createCableSystem3D',
+  'applyProfile',
+  'onPointerDown',
+  'onPointerMove',
+  'onPointerUp',
+]) {
+  if (!netSrc.includes(tok)) throw new Error(`Falta integración Network Lab físico (${tok}) en network.js`);
+}
+console.log('[PASS] 20. Integración PBR (engine/*, networking/*, holo.html y network.js) validada sin errores ESM');
