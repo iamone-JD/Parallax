@@ -752,14 +752,15 @@ new vm.Script(holoModBody);
       normalize() { const l = Math.hypot(this.x, this.y, this.z) || 1; this.x /= l; this.y /= l; this.z /= l; return this; }
       lerp(v, a) { this.x += (v.x - this.x) * a; this.y += (v.y - this.y) * a; this.z += (v.z - this.z) * a; return this; }
       distanceTo(v) { return Math.hypot(this.x - v.x, this.y - v.y, this.z - v.z); }
+      lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; }
       setScalar(s) { this.x = s; this.y = s; this.z = s; return this; }
       setFromMatrixPosition(m) { this.x = m.e[12]; this.y = m.e[13]; this.z = m.e[14]; return this; }
       applyMatrix4(m) { this.x += m.e[12]; this.y += m.e[13]; this.z += m.e[14]; return this; }
       applyQuaternion() { return this; }
     }
     class Mat4 {
-      constructor() { this.e = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; }
-      copy(m) { this.e = [...m.e]; return this; }
+      constructor() { this.elements = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; this.e = this.elements; }
+      copy(m) { this.elements = [...m.elements]; this.e = this.elements; return this; }
       clone() { return new Mat4().copy(this); }
       invert() { const m = new Mat4(); m.e[12] = -this.e[12]; m.e[13] = -this.e[13]; m.e[14] = -this.e[14]; return m; }
       premultiply(m) { this.e[12] += m.e[12]; this.e[13] += m.e[13]; this.e[14] += m.e[14]; return this; }
@@ -781,10 +782,11 @@ new vm.Script(holoModBody);
       dispose() { if (!this._d) { this._d = true; texAlive--; } }
     }
     class Obj3D {
-      constructor() { this.children = []; this.position = new Vec3(); this.rotation = new Vec3(); this.scale = new Vec3(1, 1, 1); this.userData = {}; this.visible = true; this.parent = null; this.matrixWorld = new Mat4(); }
+      constructor() { this.children = []; this.position = new Vec3(); this.rotation = new Vec3(); this.scale = new Vec3(1, 1, 1); this.userData = {}; this.visible = true; this.parent = null; this.matrix = new Mat4(); this.matrixWorld = new Mat4(); }
       add(...os) { for (const o of os) { o.parent = this; this.children.push(o); } }
       remove(...os) { for (const o of os) { const i = this.children.indexOf(o); if (i >= 0) { this.children.splice(i, 1); o.parent = null; } } }
       lookAt() {}
+      updateMatrix() {}
       updateWorldMatrix() {
         let x = this.position.x, y = this.position.y, z = this.position.z, p = this.parent;
         while (p) { x += p.position.x; y += p.position.y; z += p.position.z; p = p.parent; }
@@ -792,15 +794,20 @@ new vm.Script(holoModBody);
       }
     }
     class Mesh extends Obj3D { constructor(g, m) { super(); this.geometry = g; this.material = m; } }
+    class InstMesh extends Mesh {
+      constructor(g, m, count) { super(g, m); this.count = count; this.instanceMatrix = { needsUpdate: false }; }
+      setMatrixAt() {}
+      dispose() {}
+    }
     const THREE_MOCK = {
-      SRGBColorSpace: 'srgb', ACESFilmicToneMapping: 4, PCFSoftShadowMap: 2, RepeatWrapping: 1000, DoubleSide: 2, BackSide: 1,
+      SRGBColorSpace: 'srgb', ACESFilmicToneMapping: 4, PCFSoftShadowMap: 2, RepeatWrapping: 1000, DoubleSide: 2, BackSide: 1, AdditiveBlending: 2,
       Vector3: Vec3, Matrix4: Mat4, Quaternion: class { setFromRotationMatrix() {} }, Color,
       Ray: class { constructor() { this.origin = new Vec3(); this.direction = new Vec3(0, -1, 0); } copy() { return this; } applyMatrix4() { return this; } intersectPlane(_p, out) { out.set(0.16, 0.054, -0.06); return out; } },
-      Plane: class {}, Object3D: Obj3D, Group: Obj3D, Scene: Obj3D, Mesh, Line: Mesh, LineSegments: Mesh,
+      Plane: class {}, Object3D: Obj3D, Group: Obj3D, Scene: Obj3D, Mesh, Line: Mesh, LineSegments: Mesh, Points: Mesh, InstancedMesh: InstMesh,
       BufferGeometry: Geo, BoxGeometry: Geo, CylinderGeometry: Geo, PlaneGeometry: Geo, RingGeometry: Geo,
       SphereGeometry: Geo, TorusGeometry: Geo, EdgesGeometry: Geo, TubeGeometry: Geo,
       BufferAttribute: class { constructor(a, s) { this.array = a; this.itemSize = s; } },
-      MeshStandardMaterial: Mat, MeshPhysicalMaterial: Mat, MeshBasicMaterial: Mat, LineBasicMaterial: Mat, CanvasTexture: Tex,
+      MeshStandardMaterial: Mat, MeshPhysicalMaterial: Mat, MeshBasicMaterial: Mat, LineBasicMaterial: Mat, ShaderMaterial: Mat, CanvasTexture: Tex,
       CatmullRomCurve3: class { constructor(pts) { this.pts = pts; } getPoint(u) { return this.pts[Math.min(this.pts.length - 1, Math.floor(u * this.pts.length))].clone(); } },
       HemisphereLight: class extends Obj3D { constructor() { super(); this.intensity = 1; } },
       DirectionalLight: class extends Obj3D { constructor() { super(); this.intensity = 1; this.shadow = { mapSize: { x: 512, set(a) { this.x = a; } }, camera: {}, map: null }; } },
@@ -846,7 +853,26 @@ new vm.Script(holoModBody);
       lab.reset();
       lab.dispose();
       if (geoAlive !== baseGeo || matAlive !== baseMat || texAlive !== baseTex) {
-        throw new Error(`Fuga GPU en ciclo ${cycle}: geo=${geoAlive - baseGeo}, mat=${matAlive - baseMat}, tex=${texAlive - baseTex}`);
+        throw new Error(`Fuga GPU en Network Lab ciclo ${cycle}: geo=${geoAlive - baseGeo}, mat=${matAlive - baseMat}, tex=${texAlive - baseTex}`);
+      }
+
+      // Ciclo paralelo completo de Atomic Lab (Fase 3): densidad GLSL, núcleo instanciado, fotones, perfiles y dispose
+      const atomLab = atomMod.createAtomLab(THREE_MOCK, { mats, profile: pBal });
+      atomLab.init();
+      atomLab.mount();
+      atomLab.renderControls(makeEl('div'));
+      atomLab.update(0.016, 1.0);
+      atomLab.applyProfile(pLite);
+      atomLab.applyProfile(pUltra);
+      atomLab.applyProfile(pBal);
+      atomLab.onGrab(36, 9, true);
+      atomLab.onGrab(36, 9, false);
+      atomLab.onPeaceGesture();
+      atomLab.update(0.2, 2.0);
+      atomLab.reset();
+      atomLab.dispose();
+      if (geoAlive !== baseGeo || matAlive !== baseMat || texAlive !== baseTex) {
+        throw new Error(`Fuga GPU en Atomic Lab ciclo ${cycle}: geo=${geoAlive - baseGeo}, mat=${matAlive - baseMat}, tex=${texAlive - baseTex}`);
       }
     }
     mats.dispose();
@@ -900,3 +926,85 @@ if (!fs.existsSync(path.join(root, 'hardware/ost_glasses/esp32_s3_client/paralla
   throw new Error('Falta cliente de referencia ESP32-S3');
 }
 console.log('[PASS] 23. Estación Maestra Python LAN/UDP, simulador IMU y clientes ESP32-S3/Pi Zero 2 W validados');
+
+// 24. Fase 3 Atomic Lab: datos IUPAC/NIST, iones, isótopos, constructor Z y espectroscopía honesta
+const atomicModel = await import('../CABE_2R_UNC/web/labs/atomic/atomicModel.js');
+const atomicSpec = await import('../CABE_2R_UNC/web/labs/atomic/spectroscopy.js');
+if (atomicModel.ATOMIC_ELEMENTS.length < 9) throw new Error('Se esperaban 9 elementos IUPAC/NIST en atomicModel.js');
+const scCfg = atomicModel.buildElectronConfiguration(21);
+if (!scCfg.notation.includes('3d¹') || !scCfg.notation.includes('4s²')) {
+  throw new Error(`Configuración de Escandio inesperada: ${scCfg.notation}`);
+}
+const aState = new atomicModel.AtomicSystemState('H');
+const hSum = aState.getSummary();
+if (hSum.symbol !== 'H' || hSum.charge !== 0 || !hSum.isHydrogenic || hSum.massNumber !== 1) {
+  throw new Error(`Estado inicial H inesperado: ${JSON.stringify(hSum)}`);
+}
+// Espectroscopía analítica exacta para Hidrógeno: Lyman (UV), Balmer H-alfa (656.3 nm Visible), Paschen (IR)
+const hSpec = atomicSpec.getAvailableSpectralLines(hSum);
+const lymanLine = hSpec.lines.find((l) => l.series === 'Lyman');
+const balmerAlpha = hSpec.lines.find((l) => l.series === 'Balmer' && l.nFrom === 3 && l.nTo === 2);
+const paschenLine = hSpec.lines.find((l) => l.series === 'Paschen');
+if (!lymanLine || lymanLine.region !== 'UV') throw new Error('Lyman debe clasificarse como UV');
+if (!balmerAlpha || balmerAlpha.region !== 'Visible' || Math.abs(balmerAlpha.wavelengthNm - 656.3) > 0.5) {
+  throw new Error(`Balmer H-alfa inexacta: ${JSON.stringify(balmerAlpha)}`);
+}
+if (!paschenLine || paschenLine.region !== 'IR') throw new Error('Paschen debe clasificarse como IR');
+
+// Ionización (H -> H+): sin electrones ligados -> 0 líneas espectrales
+aState.changeElectrons(-1);
+const hPlus = aState.getSummary();
+if (hPlus.charge !== 1 || hPlus.lastChangeKind !== 'IONIZATION' || atomicSpec.getAvailableSpectralLines(hPlus).lines.length !== 0) {
+  throw new Error(`Ion H+ inválido: ${JSON.stringify(hPlus)}`);
+}
+aState.reconstructInitial();
+if (!aState.getSummary().comparison.matchesInitial) throw new Error('reconstructInitial() debe igualar el estado inicial');
+
+// Cambio de isótopo (¹H -> ²H Deuterio)
+aState.changeNeutrons(1);
+const deut = aState.getSummary();
+if (deut.massNumber !== 2 || deut.lastChangeKind !== 'ISOTOPE_CHANGE' || !deut.isotopeLabel.includes('Deuterio')) {
+  throw new Error(`Isótopo Deuterio inesperado: ${JSON.stringify(deut)}`);
+}
+// Constructor de protones + líneas NIST tabuladas para átomo multielectrónico (Na doblete D 589 nm)
+aState.selectElement('Na');
+const naSpec = atomicSpec.getAvailableSpectralLines(aState.getSummary());
+if (!naSpec.modelLabel.includes('NIST') || !naSpec.lines.some((l) => Math.abs(l.wavelengthNm - 589.0) < 0.2 && l.region === 'Visible')) {
+  throw new Error(`Sodio multielectrónico debe usar líneas NIST tabuladas (589.0 nm): ${JSON.stringify(naSpec)}`);
+}
+aState.undo();
+aState.redo();
+if (aState.serialize().schema !== 'parallax.atomic.v2') throw new Error('Esquema serialize() atómico inválido');
+console.log('[PASS] 24. Atomic Lab modelo IUPAC/NIST, iones, isótopos y espectroscopía (UV/Visible/IR) validados');
+
+// 25. Fase 3 Densidad Electrónica y Funciones de Onda (1s, 2s, 2p, 3d): nodos radiales, fase y muestreo |ψ|²
+const densityMod = await import('../CABE_2R_UNC/web/labs/atomic/electronDensity.js');
+// Nodo radial 2s: signo cambia de + (r < 2) a - (r > 2)
+if (!(densityMod.evaluateOrbitalPsi('2s', 0, 0.5, 0) > 0 && densityMod.evaluateOrbitalPsi('2s', 0, 3.5, 0) < 0)) {
+  throw new Error('Orbital 2s debe presentar cambio de signo en el nodo radial r=2');
+}
+// Lóbulos 2p_z: signos opuestos arriba/abajo
+if (!(densityMod.evaluateOrbitalPsi('2p_z', 0, 2.0, 0) > 0 && densityMod.evaluateOrbitalPsi('2p_z', 0, -2.0, 0) < 0)) {
+  throw new Error('Orbital 2p_z debe tener fases opuestas + / -');
+}
+// 3d_z2: lóbulos polares positivos y anillo ecuatorial negativo
+if (!(densityMod.evaluateOrbitalPsi('3d_z2', 0, 4.0, 0) > 0 && densityMod.evaluateOrbitalPsi('3d_z2', 4.0, 0, 0) < 0)) {
+  throw new Error('Orbital 3d_z2 debe tener lóbulos polares (+) y anillo ecuatorial (-)');
+}
+for (const orbId of ['1s', '2s', '2p_z', '3d_z2', '3d_xz']) {
+  const smp = densityMod.sampleOrbitalDensity(orbId, 320, 42);
+  if (smp.count < 250) throw new Error(`Muestreo insuficiente en orbital ${orbId}: ${smp.count}`);
+  let hasPos = false;
+  let hasNeg = false;
+  for (let i = 0; i < smp.count; i++) {
+    if (!Number.isFinite(smp.positions[i * 3]) || !Number.isFinite(smp.densities[i])) {
+      throw new Error(`NaN/Inf en muestreo del orbital ${orbId}`);
+    }
+    if (smp.phases[i] > 0) hasPos = true;
+    if (smp.phases[i] < 0) hasNeg = true;
+  }
+  if (orbId !== '1s' && (!hasPos || !hasNeg)) {
+    throw new Error(`Orbital ${orbId} debe contener muestras de ambas fases (+/-)`);
+  }
+}
+console.log('[PASS] 25. Funciones de onda reales (1s/2s/2p/3d), nodos radiales, fase ψ y muestreo |ψ|² validados');
