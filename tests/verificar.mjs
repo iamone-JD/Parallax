@@ -804,7 +804,7 @@ new vm.Script(holoModBody);
       Vector3: Vec3, Matrix4: Mat4, Quaternion: class { setFromRotationMatrix() {} }, Color,
       Ray: class { constructor() { this.origin = new Vec3(); this.direction = new Vec3(0, -1, 0); } copy() { return this; } applyMatrix4() { return this; } intersectPlane(_p, out) { out.set(0.16, 0.054, -0.06); return out; } },
       Plane: class {}, Object3D: Obj3D, Group: Obj3D, Scene: Obj3D, Mesh, Line: Mesh, LineSegments: Mesh, Points: Mesh, InstancedMesh: InstMesh,
-      BufferGeometry: Geo, BoxGeometry: Geo, CylinderGeometry: Geo, PlaneGeometry: Geo, RingGeometry: Geo,
+      BufferGeometry: Geo, BoxGeometry: Geo, CylinderGeometry: Geo, ConeGeometry: Geo, PlaneGeometry: Geo, RingGeometry: Geo,
       SphereGeometry: Geo, TorusGeometry: Geo, EdgesGeometry: Geo, TubeGeometry: Geo,
       BufferAttribute: class { constructor(a, s) { this.array = a; this.itemSize = s; } },
       MeshStandardMaterial: Mat, MeshPhysicalMaterial: Mat, MeshBasicMaterial: Mat, LineBasicMaterial: Mat, ShaderMaterial: Mat, CanvasTexture: Tex,
@@ -817,6 +817,7 @@ new vm.Script(holoModBody);
     const envMod = await import('../CABE_2R_UNC/web/engine/environment.js');
     const lightMod = await import('../CABE_2R_UNC/web/engine/lighting.js');
     const matMod = await import('../CABE_2R_UNC/web/engine/materials.js');
+    const robotMod = await import('../CABE_2R_UNC/web/labs/robotics/robotModel.js');
 
     const rMock = { shadowMap: {}, setPixelRatio() {}, getPixelRatio: () => 1 };
     const sMock = new THREE_MOCK.Scene();
@@ -873,6 +874,30 @@ new vm.Script(holoModBody);
       atomLab.dispose();
       if (geoAlive !== baseGeo || matAlive !== baseMat || texAlive !== baseTex) {
         throw new Error(`Fuga GPU en Atomic Lab ciclo ${cycle}: geo=${geoAlive - baseGeo}, mat=${matAlive - baseMat}, tex=${texAlive - baseTex}`);
+      }
+
+      // Ciclo completo de Robotics Lab Industrial PBR (Fase 4): perfiles, vista explosionada, piezas y dispose
+      const rob = robotMod.createIndustrialRobot2R(THREE_MOCK, { mats, profile: pBal });
+      rob.applyLengths(24, 16);
+      rob.setToolMode('stylus');
+      rob.setToolMode('gripper');
+      rob.setGripperClosed(true);
+      rob.setExplode(0.8);
+      rob.updateVisuals(0.016, {
+        tipX: 20,
+        tipY: 20,
+        vel: { vx: 12, vy: -8, speed: 14.4 },
+        colliding: true,
+        nearSingularity: false,
+        limited: false,
+        payloads: [{ id: 'Al-01', x: 14, y: 16, dropX: 30, dropY: 6, placed: false, colorHex: 0x00e5ff }],
+        heldPayloadId: 'Al-01',
+        obstacle: { id: 'obs-1', x: 22, y: 14, enabled: true },
+      });
+      rob.applyProfile(pLite, mats);
+      rob.dispose();
+      if (geoAlive !== baseGeo || matAlive !== baseMat || texAlive !== baseTex) {
+        throw new Error(`Fuga GPU en Robotics Lab ciclo ${cycle}: geo=${geoAlive - baseGeo}, mat=${matAlive - baseMat}, tex=${texAlive - baseTex}`);
       }
     }
     mats.dispose();
@@ -1008,3 +1033,73 @@ for (const orbId of ['1s', '2s', '2p_z', '3d_z2', '3d_xz']) {
   }
 }
 console.log('[PASS] 25. Funciones de onda reales (1s/2s/2p/3d), nodos radiales, fase ψ y muestreo |ψ|² validados');
+
+// 26. Fase 4 Robotics Lab: Jacobiano 2R, singularidades, velocidad lineal, límites, colisiones y Pick & Place
+const kinAdv = await import('../CABE_2R_UNC/web/labs/robotics/kinematicsAdv.js');
+const jacOpt = kinAdv.computeJacobian2R(0, 90, 20, 20);
+if (Math.abs(jacOpt.det - 400) > 1e-4 || Math.abs(jacOpt.manipulability - 1) > 1e-4 || jacOpt.nearSingularity) {
+  throw new Error(`Jacobiano en (0°, 90°) inexacto: ${JSON.stringify(jacOpt)}`);
+}
+const jacSing = kinAdv.computeJacobian2R(25, 0, 20, 20);
+if (Math.abs(jacSing.det) > 1e-4 || !jacSing.nearSingularity) {
+  throw new Error(`Singularidad extendida no detectada: ${JSON.stringify(jacSing)}`);
+}
+const vTip = kinAdv.computeEndEffectorVelocity(jacOpt, 90, 0);
+const expectedV = 20 * (Math.PI / 2);
+if (Math.abs(vTip.vx + expectedV) > 0.05 || Math.abs(vTip.vy - expectedV) > 0.05) {
+  throw new Error(`Velocidad lineal J·ω inexacta: ${JSON.stringify(vTip)}`);
+}
+const limRes = kinAdv.clampJointAngles(175, -170, kinAdv.DEFAULT_JOINT_LIMITS);
+if (!limRes.limited || limRes.a !== 150 || limRes.b !== -155) {
+  throw new Error(`Límites articulares fallaron: ${JSON.stringify(limRes)}`);
+}
+const mot = new kinAdv.JointMotionController(0, 0);
+for (let i = 0; i < 60; i++) mot.step(45, 90, 0.02);
+if (Math.abs(mot.aDeg - 45) > 0.5 || Math.abs(mot.bDeg - 90) > 0.5) {
+  throw new Error(`JointMotionController no convergió suavemente: a=${mot.aDeg}, b=${mot.bDeg}`);
+}
+// Colisión geométrica: brazo extendido sobre eje X (0°, 0°) atraviesa obstáculo en (25, 0)
+const colHit = kinAdv.checkArmCollisions(0, 0, 20, 20, [{ id: 'obs-1', x: 25, y: 0, radiusCm: 2.5, enabled: true }]);
+if (!colHit.colliding || colHit.hits[0].link !== 'link2') {
+  throw new Error(`Detección de colisión esperada en link2: ${JSON.stringify(colHit)}`);
+}
+const colClear = kinAdv.checkArmCollisions(0, 90, 20, 20, [{ id: 'obs-1', x: 5, y: 20, radiusCm: 2.0, enabled: true }]);
+if (colClear.colliding) throw new Error('No debería haber colisión con obstáculo alejado');
+
+// Pick & Place manual y ciclo automático completo
+const pp = new kinAdv.PickAndPlaceExperiment();
+const g1 = pp.toggleManualGrip(14, 16, true);
+if (g1.action !== 'grasped' || pp.heldPayloadId !== 'Al-01') throw new Error('Agarre manual de Al-01 falló');
+pp.update(0.05, 30, 6);
+const r1p = pp.toggleManualGrip(30, 6, false);
+if (r1p.action !== 'released' || pp.completedCount !== 1) throw new Error('Colocación manual de Al-01 falló');
+
+pp.resetPayloads();
+pp.startAutoCycle();
+let curX = 20;
+let curY = 20;
+for (let step = 0; step < 120 && pp.active; step++) {
+  const cmd = pp.update(0.1, curX, curY);
+  if (cmd) { curX = cmd.targetX; curY = cmd.targetY; }
+}
+if (pp.phase !== 'DONE' || pp.completedCount !== 2) {
+  throw new Error(`Ciclo automático Pick & Place incompleto: phase=${pp.phase}, placed=${pp.completedCount}`);
+}
+console.log('[PASS] 26. Robotics Lab cinemática diferencial (Jacobiano, límites, colisiones y Pick & Place) validados');
+
+// 27. Integración Robotics Lab PBR en holo.html
+for (const tok of [
+  'createIndustrialRobot2R',
+  'solveIKWithLimits',
+  'computeJacobian2R',
+  'computeEndEffectorVelocity',
+  'checkArmCollisions',
+  'JointMotionController',
+  'PickAndPlaceExperiment',
+  's-robot-explode',
+  'btn-pickplace',
+  'btn-grip',
+]) {
+  if (!holoHtml.includes(tok)) throw new Error(`Falta integración Fase 4 Robotics (${tok}) en holo.html`);
+}
+console.log('[PASS] 27. Integración Robotics Lab industrial PBR en holo.html validada');

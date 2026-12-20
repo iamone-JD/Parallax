@@ -560,7 +560,7 @@
   <div class="hud-top">
     <div class="brand-pill">
       <b>Parallax XR // Labs</b>
-      <span class="tag" id="phase-tag">v2.0 · PBR + Labs + XR</span>
+      <span class="tag" id="phase-tag">v2.3 · PBR + Labs + OST + XR</span>
     </div>
     <div class="hud-top-actions">
       <button type="button" class="hud-toggle" id="btn-toggle-hud" aria-expanded="true">Ocultar panel</button>
@@ -630,6 +630,36 @@
         <button type="button" data-traj="line" aria-pressed="false">╱ Línea</button>
         <button type="button" data-traj="infinity" aria-pressed="false">∞ Infinito</button>
         <button type="button" id="btn-traj-stop" style="grid-column:span 2">Detener trayectoria</button>
+      </div>
+
+      <p class="hud-title">Pinza y Pick &amp; Place</p>
+      <div class="btn-grid">
+        <button type="button" id="btn-grip" aria-pressed="false">Pinza: Abierta</button>
+        <button type="button" id="btn-pickplace" aria-pressed="false">Pick &amp; Place auto</button>
+        <button type="button" id="btn-tool">Efector: Pinza 2D</button>
+        <button type="button" id="btn-reset-objs">Reset piezas</button>
+      </div>
+
+      <p class="hud-title">Cinemática avanzada e inspección</p>
+      <div class="btn-grid">
+        <button type="button" id="btn-jlimits" aria-pressed="true">Límites ±150°: ON</button>
+        <button type="button" id="btn-obstacle" aria-pressed="false">Obstáculo: OFF</button>
+      </div>
+      <div class="slider-block">
+        <div class="slider-head">
+          <label for="s-robot-explode">Vista explosionada</label>
+          <strong id="v-robot-explode">0%</strong>
+        </div>
+        <input id="s-robot-explode" type="range" min="0" max="1" step="0.05" value="0">
+      </div>
+      <div class="net-card" id="robot-inspector">
+        <div class="net-card-head">
+          <span class="net-badge ok" id="rob-badge">OK</span>
+          <span class="net-step-title" id="rob-part-title">Pasa sobre una articulación para inspeccionar</span>
+        </div>
+        <div class="net-msg" id="rob-part-desc">Base, J1, L₁, J2, L₂ y Pinza con rodamientos y encoders PBR.</div>
+        <pre class="net-headers" id="rob-kin-readout">Jacobiano w = 1.00 · det(J) = 400.0
+ω₁ = 0.0 °/s · ω₂ = 0.0 °/s · |v| = 0.0 cm/s</pre>
       </div>
 
       <p class="hud-title">Geometría maleable</p>
@@ -748,6 +778,16 @@
     import { createMaterialLibrary } from './engine/materials.js';
     import { createAtomLab } from './labs/atom.js';
     import { createNetworkLab } from './labs/network.js';
+    import { createIndustrialRobot2R } from './labs/robotics/robotModel.js';
+    import {
+      DEFAULT_JOINT_LIMITS,
+      solveIKWithLimits,
+      computeJacobian2R,
+      computeEndEffectorVelocity,
+      checkArmCollisions,
+      JointMotionController,
+      PickAndPlaceExperiment,
+    } from './labs/robotics/kinematicsAdv.js';
     import {
       OST_PRESETS,
       createOstConfig,
@@ -1003,15 +1043,10 @@
     const armLabGroup = new THREE.Group();
     workspaceRoot.add(armLabGroup);
 
-    // Tablero holográfico 52 x 32 cm
-    const boardMat = new THREE.MeshStandardMaterial({
-      color: 0x071525,
-      metalness: 0.35,
-      roughness: 0.45,
-      transparent: true,
-      opacity: 0.86,
-    });
+    // Placa base industrial mecanizada 52 x 32 cm con sombra de contacto
+    const boardMat = materialLib.workbenchSurface;
     const board = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.012, 0.32), boardMat);
+    board.receiveShadow = true;
     board.position.set(0.20, 0.006, -0.10);
     armLabGroup.add(board);
 
@@ -1065,117 +1100,19 @@
       }
     }
 
-    // Base fija en el origen (0, 0)
-    const base1 = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.04, 0.044, 0.02, 32),
-      new THREE.MeshStandardMaterial({ color: 0x16314a, metalness: 0.5, roughness: 0.35 }),
-    );
-    base1.position.set(0, 0.022, 0);
-    const base2 = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.032, 0.034, 0.02, 32),
-      new THREE.MeshStandardMaterial({ color: 0x0e2236, metalness: 0.6, roughness: 0.3 }),
-    );
-    base2.position.set(0, 0.042, 0);
-    armLabGroup.add(base1, base2);
+    // Manipulador industrial PBR 2R (Fase 4): base atornillada, rodamientos, encoders, pinza y piezas
+    const industrialRobot = createIndustrialRobot2R(THREE, { mats: materialLib, profile: activeProfile });
+    armLabGroup.add(industrialRobot.root);
+    const solidArm = industrialRobot.solidArm;
+    const ghostArm = industrialRobot.ghostArm;
 
-    // Fábrica de brazo articulado jerárquico (sólido o fantasma)
-    function createArticulatedArm(ghost) {
-      const m1 = new THREE.MeshStandardMaterial({
-        color: 0x0fc7a3,
-        emissive: 0x074f45,
-        emissiveIntensity: ghost ? 0.25 : 0.45,
-        metalness: 0.35,
-        roughness: 0.3,
-        transparent: ghost,
-        opacity: ghost ? 0.26 : 1,
-        depthWrite: !ghost,
-      });
-      const m2 = new THREE.MeshStandardMaterial({
-        color: 0xff6a1a,
-        emissive: 0x6b2505,
-        emissiveIntensity: ghost ? 0.25 : 0.45,
-        metalness: 0.35,
-        roughness: 0.3,
-        transparent: ghost,
-        opacity: ghost ? 0.26 : 1,
-        depthWrite: !ghost,
-      });
-      const mj = new THREE.MeshStandardMaterial({
-        color: ghost ? 0x6ba7c4 : 0x132c44,
-        metalness: 0.5,
-        roughness: 0.3,
-        transparent: ghost,
-        opacity: ghost ? 0.24 : 1,
-        depthWrite: !ghost,
-      });
-
-      const root = new THREE.Group();
-      const link1Pivot = new THREE.Group();
-      link1Pivot.position.set(0, 0.06, 0);
-      root.add(link1Pivot);
-
-      const link1Geo = new THREE.BoxGeometry(1, 0.024, 0.028);
-      const link1Mesh = new THREE.Mesh(link1Geo, m1);
-      link1Pivot.add(link1Mesh);
-      if (!ghost) {
-        const wire1 = new THREE.LineSegments(
-          new THREE.EdgesGeometry(link1Geo),
-          new THREE.LineBasicMaterial({ color: 0x7ef9e2, transparent: true, opacity: 0.6 }),
-        );
-        link1Mesh.add(wire1);
-      }
-
-      const j0 = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.034, 28), mj);
-      link1Pivot.add(j0);
-
-      const elbowPivot = new THREE.Group();
-      elbowPivot.position.set(0.20, 0.036, 0);
-      link1Pivot.add(elbowPivot);
-
-      const link2Geo = new THREE.BoxGeometry(1, 0.024, 0.028);
-      const link2Mesh = new THREE.Mesh(link2Geo, m2);
-      elbowPivot.add(link2Mesh);
-      if (!ghost) {
-        const wire2 = new THREE.LineSegments(
-          new THREE.EdgesGeometry(link2Geo),
-          new THREE.LineBasicMaterial({ color: 0xffbe94, transparent: true, opacity: 0.65 }),
-        );
-        link2Mesh.add(wire2);
-      }
-
-      const j1 = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.034, 28), mj);
-      elbowPivot.add(j1);
-
-      const tipGroup = new THREE.Group();
-      elbowPivot.add(tipGroup);
-      if (!ghost) {
-        const tipCap = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.03, 24), mj);
-        const pin = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.0045, 0.0045, 0.072, 16),
-          new THREE.MeshStandardMaterial({ color: 0xff6a1a, emissive: 0xff6a1a, emissiveIntensity: 0.5 }),
-        );
-        pin.position.y = -0.042;
-        tipGroup.add(tipCap, pin);
-      }
-
-      function applyLengths(l1Cm, l2Cm) {
-        const l1 = l1Cm * CM;
-        const l2 = l2Cm * CM;
-        link1Mesh.scale.set(l1, 1, 1);
-        link1Mesh.position.x = l1 / 2;
-        elbowPivot.position.x = l1;
-        link2Mesh.scale.set(l2, 1, 1);
-        link2Mesh.position.x = l2 / 2;
-        tipGroup.position.x = l2;
-      }
-      applyLengths(L1, L2);
-
-      return { root, link1Pivot, elbowPivot, applyLengths };
-    }
-
-    const solidArm = createArticulatedArm(false);
-    const ghostArm = createArticulatedArm(true);
-    armLabGroup.add(solidArm.root, ghostArm.root);
+    const robotMotion = new JointMotionController(0, 90);
+    const pickPlace = new PickAndPlaceExperiment();
+    const safetyObstacle = { id: 'obs-1', x: 22, y: 14, radiusCm: 2.6, enabled: false };
+    let jointLimitsEnabled = true;
+    let gripperClosed = false;
+    let toolMode = 'gripper';
+    let lastRobotHudMs = 0;
 
     // Arcos luminosos 3D de ángulos θ₁ (base) y θ₂ (codo) sin asignaciones por frame
     const ARC_STEPS = 32;
@@ -1388,9 +1325,16 @@
       const isPrimary = ev.button === 0 && !ev.shiftKey && !ev.altKey;
       if (activeLabId === 'arm') {
         const hitsHandle = raycaster.intersectObject(handleSphere, false).length > 0;
+        const partHit = industrialRobot.inspectFromRay(raycaster);
+        if (partHit && !hitsHandle) {
+          robPartTitle.textContent = partHit.title;
+          robPartDesc.textContent = partHit.desc;
+        }
         const hitsBoard = raycaster.intersectObject(board, false).length > 0;
-        if (hitsHandle || (hitsBoard && isPrimary)) {
+        if (hitsHandle || (hitsBoard && isPrimary && !partHit)) {
           stopTrajectory();
+          pickPlace.stopAutoCycle();
+          syncRobotButtons();
           isDragging = true;
           controls.enabled = false;
           renderer.domElement.setPointerCapture(ev.pointerId);
@@ -1427,8 +1371,13 @@
       } else {
         raycaster.setFromCamera(pointer, camera);
         if (activeLabId === 'arm') {
-          const hovering = raycaster.intersectObject(handleSphere, false).length > 0;
-          renderer.domElement.style.cursor = hovering ? 'grab' : 'default';
+          const hoveringHandle = raycaster.intersectObject(handleSphere, false).length > 0;
+          const hoveringPart = !hoveringHandle ? industrialRobot.inspectFromRay(raycaster) : null;
+          if (hoveringPart) {
+            robPartTitle.textContent = hoveringPart.title;
+            robPartDesc.textContent = hoveringPart.desc;
+          }
+          renderer.domElement.style.cursor = hoveringHandle ? 'grab' : (hoveringPart ? 'pointer' : 'default');
         } else if (activeCustomLab && typeof activeCustomLab.onPointerHover === 'function') {
           const customCursor = activeCustomLab.onPointerHover(raycaster);
           if (customCursor !== null) {
@@ -1502,6 +1451,8 @@
 
       const prevMats = materialLib;
       materialLib = createMaterialLibrary(THREE, activeProfile);
+      board.material = materialLib.workbenchSurface;
+      industrialRobot.applyProfile(activeProfile, materialLib);
       if (activeCustomLab && typeof activeCustomLab.applyProfile === 'function') {
         activeCustomLab.applyProfile(activeProfile, materialLib);
       }
@@ -1588,10 +1539,81 @@
       isLight = !isLight;
       document.body.classList.toggle('light', isLight);
       scene.background = new THREE.Color((ostConfig.active || ostConfig.blackBg) ? 0x000000 : (isLight ? 0xeef3f6 : 0x0B0D10));
-      boardMat.color.setHex(isLight ? 0x16314a : 0x071525);
       studioLights.setTheme(isLight);
       btnTheme.textContent = isLight ? 'Tema laboratorio' : 'Tema claro';
     };
+
+    // Controles industriales de Fase 4 (Pinza, Pick & Place, Límites, Obstáculo, Vista explosionada)
+    const btnGrip = document.getElementById('btn-grip');
+    const btnPickPlace = document.getElementById('btn-pickplace');
+    const btnTool = document.getElementById('btn-tool');
+    const btnResetObjs = document.getElementById('btn-reset-objs');
+    const btnJLimits = document.getElementById('btn-jlimits');
+    const btnObstacle = document.getElementById('btn-obstacle');
+    const sRobotExplode = document.getElementById('s-robot-explode');
+    const vRobotExplode = document.getElementById('v-robot-explode');
+    const robBadge = document.getElementById('rob-badge');
+    const robPartTitle = document.getElementById('rob-part-title');
+    const robPartDesc = document.getElementById('rob-part-desc');
+    const robKinReadout = document.getElementById('rob-kin-readout');
+
+    function syncRobotButtons() {
+      btnGrip.setAttribute('aria-pressed', String(gripperClosed));
+      btnGrip.textContent = gripperClosed ? 'Pinza: Cerrada' : 'Pinza: Abierta';
+      btnPickPlace.setAttribute('aria-pressed', String(pickPlace.active));
+      btnPickPlace.textContent = pickPlace.active ? 'Detener Pick&Place' : 'Pick & Place auto';
+      btnTool.textContent = toolMode === 'gripper' ? 'Efector: Pinza 2D' : 'Efector: Punta CNC';
+      btnJLimits.setAttribute('aria-pressed', String(jointLimitsEnabled));
+      btnJLimits.textContent = jointLimitsEnabled ? 'Límites ±150°: ON' : 'Límites ±150°: OFF';
+      btnObstacle.setAttribute('aria-pressed', String(safetyObstacle.enabled));
+      btnObstacle.textContent = safetyObstacle.enabled ? 'Obstáculo: ON' : 'Obstáculo: OFF';
+    }
+
+    btnGrip.onclick = () => {
+      pickPlace.stopAutoCycle();
+      gripperClosed = !gripperClosed;
+      const tipXNow = L1 * Math.cos(curA) + L2 * Math.cos(curA + curB);
+      const tipYNow = L1 * Math.sin(curA) + L2 * Math.sin(curA + curB);
+      pickPlace.toggleManualGrip(tipXNow, tipYNow, gripperClosed);
+      industrialRobot.setGripperClosed(gripperClosed);
+      syncRobotButtons();
+    };
+    btnPickPlace.onclick = () => {
+      stopTrajectory();
+      if (pickPlace.active) {
+        pickPlace.stopAutoCycle();
+      } else {
+        toolMode = 'gripper';
+        industrialRobot.setToolMode('gripper');
+        pickPlace.startAutoCycle();
+      }
+      syncRobotButtons();
+    };
+    btnTool.onclick = () => {
+      toolMode = toolMode === 'gripper' ? 'stylus' : 'gripper';
+      industrialRobot.setToolMode(toolMode);
+      syncRobotButtons();
+    };
+    btnResetObjs.onclick = () => {
+      pickPlace.resetPayloads();
+      gripperClosed = false;
+      industrialRobot.setGripperClosed(false);
+      syncRobotButtons();
+    };
+    btnJLimits.onclick = () => {
+      jointLimitsEnabled = !jointLimitsEnabled;
+      syncRobotButtons();
+    };
+    btnObstacle.onclick = () => {
+      safetyObstacle.enabled = !safetyObstacle.enabled;
+      syncRobotButtons();
+    };
+    sRobotExplode.oninput = () => {
+      const val = Number(sRobotExplode.value);
+      vRobotExplode.textContent = `${Math.round(val * 100)}%`;
+      industrialRobot.setExplode(val);
+    };
+    syncRobotButtons();
     function applyLinkSliders() {
       L1 = Number(sL1.value);
       L2 = Number(sL2.value);
@@ -1750,7 +1772,7 @@
           workspaceRoot.visible = true;
           controls.enabled = true;
           btnXr.textContent = '✦ Entrar en RA / Gafas (WebXR)';
-          phaseTag.textContent = 'v2.0 · PBR + Labs + XR';
+          phaseTag.textContent = 'v2.3 · PBR + Labs + OST + XR';
         });
 
         renderer.xr.setReferenceSpaceType('local-floor');
@@ -2238,7 +2260,18 @@
       }
 
       if (activeLabId === 'arm') {
-        if (activeTraj && !isDragging) {
+        const curTipX = L1 * Math.cos(curA) + L2 * Math.cos(curA + curB);
+        const curTipY = L1 * Math.sin(curA) + L2 * Math.sin(curA + curB);
+        const ppCmd = pickPlace.update(dt, curTipX, curTipY);
+        if (ppCmd && !isDragging) {
+          targetX = ppCmd.targetX;
+          targetY = ppCmd.targetY;
+          if (gripperClosed !== ppCmd.gripperClosed) {
+            gripperClosed = ppCmd.gripperClosed;
+            industrialRobot.setGripperClosed(gripperClosed);
+            syncRobotButtons();
+          }
+        } else if (activeTraj && !isDragging) {
           trajPhase = (trajPhase + dt * 0.16) % 1;
           const pt = sampleTrajectory(activeTraj, trajPhase, L1, L2);
           const clamped = clampTargetToArea(pt.x, pt.y, restrictToBoard);
@@ -2246,21 +2279,45 @@
           targetY = clamped.y;
         }
 
-        const ik = solveIKGeneral(targetX, targetY, L1, L2);
-        const active = (ik.status === 'two' && useElbowUp) ? ik.sol2 : ik.sol1;
-        const alt = (ik.status === 'two') ? (useElbowUp ? ik.sol1 : ik.sol2) : null;
+        const ik = solveIKWithLimits(
+          targetX,
+          targetY,
+          L1,
+          L2,
+          useElbowUp,
+          jointLimitsEnabled ? DEFAULT_JOINT_LIMITS : null,
+        );
+        const active = ik.active;
+        const alt = ik.alt;
 
-        curA = lerpAngleRad(curA, (active.a * Math.PI) / 180, smooth);
-        curB = lerpAngleRad(curB, (active.b * Math.PI) / 180, smooth);
+        const motion = robotMotion.step(active.a, active.b, dt);
+        curA = (motion.aDeg * Math.PI) / 180;
+        curB = (motion.bDeg * Math.PI) / 180;
         solidArm.link1Pivot.rotation.y = curA;
         solidArm.elbowPivot.rotation.y = curB;
         arcA.setAngle(curA);
         arcB.setAngle(curB);
 
+        const tipX = L1 * Math.cos(curA) + L2 * Math.cos(curA + curB);
+        const tipY = L1 * Math.sin(curA) + L2 * Math.sin(curA + curB);
+        const jac = computeJacobian2R(motion.aDeg, motion.bDeg, L1, L2);
+        const linVel = computeEndEffectorVelocity(jac, motion.velA, motion.velB);
+        const col = checkArmCollisions(motion.aDeg, motion.bDeg, L1, L2, [safetyObstacle]);
+
+        industrialRobot.updateVisuals(dt, {
+          tipX,
+          tipY,
+          vel: linVel,
+          colliding: col.colliding,
+          nearSingularity: jac.nearSingularity,
+          limited: ik.limited,
+          payloads: pickPlace.payloads,
+          heldPayloadId: pickPlace.heldPayloadId,
+          obstacle: safetyObstacle,
+        });
+
         // La estela 3D traza únicamente la posición REAL de la punta del brazo (nunca fuera del área ni del alcance)
-        if (isDragging || camPinching || xrPinching || Boolean(activeTraj)) {
-          const tipX = L1 * Math.cos(curA) + L2 * Math.cos(curA + curB);
-          const tipY = L1 * Math.sin(curA) + L2 * Math.sin(curA + curB);
+        if (isDragging || camPinching || xrPinching || Boolean(activeTraj) || pickPlace.active) {
           const insideBoard = !restrictToBoard || (
             tipX >= BOARD_BOUNDS.minX - 0.1 && tipX <= BOARD_BOUNDS.maxX + 0.1 &&
             tipY >= BOARD_BOUNDS.minY - 0.1 && tipY <= BOARD_BOUNDS.maxY + 0.1
@@ -2281,18 +2338,37 @@
         floorTarget.position.set(targetX * CM, 0.016, -targetY * CM);
 
         const outOfBounds = ik.status === 'out-max' || ik.status === 'out-min';
-        outerRing.material.color.setHex(outOfBounds ? 0xfbbf24 : 0x22d3ee);
+        outerRing.material.color.setHex(col.colliding ? 0xef4444 : (outOfBounds || jac.nearSingularity ? 0xffb020 : 0x00e5ff));
 
-        mX.textContent = targetX.toFixed(1);
-        mY.textContent = targetY.toFixed(1);
+        mX.textContent = tipX.toFixed(1);
+        mY.textContent = tipY.toFixed(1);
         mR.textContent = ik.r.toFixed(1);
-        mA.textContent = active.a.toFixed(1) + '°';
-        mB.textContent = active.b.toFixed(1) + '°';
+        mA.textContent = motion.aDeg.toFixed(1) + '°';
+        mB.textContent = motion.bDeg.toFixed(1) + '°';
         mRange.textContent = Math.round(ik.rMin) + '–' + Math.round(ik.rMax);
 
-        if (ik.status === 'two') {
-          statusBar.className = 'status-bar ok';
-          statusBar.textContent = '2 SOLUCIONES · ' + (useElbowUp ? 'CODO ARRIBA' : 'CODO ABAJO');
+        if (nowPerf - lastRobotHudMs > 120) {
+          lastRobotHudMs = nowPerf;
+          const badgeTxt = col.colliding ? 'COLISIÓN' : (ik.limited ? 'LÍMITE' : (jac.nearSingularity ? 'SINGULAR' : 'OK'));
+          robBadge.textContent = badgeTxt;
+          robBadge.className = 'net-badge ' + (badgeTxt === 'OK' ? 'ok' : 'err');
+          robKinReadout.textContent =
+            `Jacobiano w = ${jac.manipulability.toFixed(2)} · det(J) = ${jac.det.toFixed(1)}\n` +
+            `ω₁ = ${motion.velA.toFixed(1)} °/s · ω₂ = ${motion.velB.toFixed(1)} °/s · |v| = ${linVel.speed.toFixed(1)} cm/s\n` +
+            `Pick&Place: ${pickPlace.completedCount}/${pickPlace.payloads.length} piezas (${pickPlace.phase})`;
+        }
+
+        if (col.colliding) {
+          statusBar.className = 'status-bar warn';
+          statusBar.textContent = `COLISIÓN DETECTADA · ${col.hits[0].link.toUpperCase()} CON OBSTÁCULO`;
+        } else if (ik.limited) {
+          statusBar.className = 'status-bar warn';
+          statusBar.textContent = 'TOPE ARTICULAR ALCANZADO (±150° / ±155°)';
+        } else if (ik.status === 'two') {
+          statusBar.className = jac.nearSingularity ? 'status-bar warn' : 'status-bar ok';
+          statusBar.textContent = jac.nearSingularity
+            ? `CERCA DE SINGULARIDAD · w=${jac.manipulability.toFixed(2)}`
+            : '2 SOLUCIONES · ' + (useElbowUp ? 'CODO ARRIBA' : 'CODO ABAJO');
         } else if (ik.status === 'singular-max') {
           statusBar.className = 'status-bar warn';
           statusBar.textContent = 'SINGULARIDAD · EXTENDIDO (r = ' + ik.rMax + ' cm)';
