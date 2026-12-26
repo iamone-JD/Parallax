@@ -162,7 +162,7 @@ export function createCableSystem3D(THREE, mats, profile, surfaceY = 0.024) {
     plugGroup.lookAt(lookTarget);
   }
 
-  function syncAll(netState, portAssemblyMap, rootObj) {
+  function syncAll(netState, portAssemblyMap, rootObj, dragPreview = null) {
     // Limpiar cables eliminados
     for (const [cid, view] of cableViews) {
       if (!netState.cables.has(cid)) {
@@ -174,24 +174,28 @@ export function createCableSystem3D(THREE, mats, profile, surfaceY = 0.024) {
     for (const cable of netState.cables.values()) {
       const view = ensureCableView(cable);
 
-      // Posición y dirección de salida del extremo A
-      const pAsmA = cable.endA.portId ? portAssemblyMap.get(cable.endA.portId) : null;
+      // Posición y dirección de salida del extremo A (soporta vista previa transitoria sin mutar netState)
+      const prevA = dragPreview && dragPreview.cableId === cable.id && dragPreview.endKey === 'endA' ? dragPreview.pos : null;
+      const pAsmA = !prevA && cable.endA.portId ? portAssemblyMap.get(cable.endA.portId) : null;
       if (pAsmA) {
         getPortWorldPose(pAsmA, rootObj, tmpPosA, tmpDirA);
         orientPlug(view.plugA.group, tmpPosA, tmpDirA.clone().negate());
       } else {
-        tmpPosA.set(cable.endA.pos[0], Math.max(surfaceY + 0.007, cable.endA.pos[1]), cable.endA.pos[2]);
+        const srcA = prevA || cable.endA.pos;
+        tmpPosA.set(srcA[0], Math.max(surfaceY + 0.007, srcA[1]), srcA[2]);
         tmpDirA.set(0, 0, 1);
         orientPlug(view.plugA.group, tmpPosA, new THREE.Vector3(0, 0, -1));
       }
 
-      // Posición y dirección de salida del extremo B
-      const pAsmB = cable.endB.portId ? portAssemblyMap.get(cable.endB.portId) : null;
+      // Posición y dirección de salida del extremo B (soporta vista previa transitoria sin mutar netState)
+      const prevB = dragPreview && dragPreview.cableId === cable.id && dragPreview.endKey === 'endB' ? dragPreview.pos : null;
+      const pAsmB = !prevB && cable.endB.portId ? portAssemblyMap.get(cable.endB.portId) : null;
       if (pAsmB) {
         getPortWorldPose(pAsmB, rootObj, tmpPosB, tmpDirB);
         orientPlug(view.plugB.group, tmpPosB, tmpDirB.clone().negate());
       } else {
-        tmpPosB.set(cable.endB.pos[0], Math.max(surfaceY + 0.007, cable.endB.pos[1]), cable.endB.pos[2]);
+        const srcB = prevB || cable.endB.pos;
+        tmpPosB.set(srcB[0], Math.max(surfaceY + 0.007, srcB[1]), srcB[2]);
         tmpDirB.set(0, 0, 1);
         orientPlug(view.plugB.group, tmpPosB, new THREE.Vector3(0, 0, -1));
       }

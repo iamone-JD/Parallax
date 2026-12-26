@@ -728,8 +728,9 @@ new vm.Script(holoModBody);
   };
   const makeEl = (tag) => (tag === 'canvas' ? makeCanvas() : {
     tagName: tag.toUpperCase(), className: '', textContent: '', value: '', type: '',
-    min: '', max: '', step: '', disabled: false, style: {}, children: [],
-    setAttribute() {}, appendChild(c) { this.children.push(c); return c; },
+    min: '', max: '', step: '', placeholder: '', disabled: false, style: {}, children: [],
+    setAttribute() {}, addEventListener() {}, removeEventListener() {},
+    appendChild(c) { this.children.push(c); return c; },
     append(...cs) { this.children.push(...cs); }, replaceChildren(...cs) { this.children = [...cs]; },
   });
   const prevDoc = globalThis.document;
@@ -818,6 +819,8 @@ new vm.Script(holoModBody);
     const lightMod = await import('../CABE_2R_UNC/web/engine/lighting.js');
     const matMod = await import('../CABE_2R_UNC/web/engine/materials.js');
     const robotMod = await import('../CABE_2R_UNC/web/labs/robotics/robotModel.js');
+    const wbSessionMod = await import('../CABE_2R_UNC/web/workbench/session.js');
+    const wbInspMod = await import('../CABE_2R_UNC/web/workbench/inspector.js');
 
     const rMock = { shadowMap: {}, setPixelRatio() {}, getPixelRatio: () => 1 };
     const sMock = new THREE_MOCK.Scene();
@@ -850,6 +853,21 @@ new vm.Script(holoModBody);
       lab.onGrab(16, 6.5, true);
       lab.onGrab(16, 6.5, false);
       lab.onPeaceGesture();
+      // Probar ciclo Workbench completo (aislamiento, separación de tapa, inspector y cancelación al salir)
+      const wbSess = new wbSessionMod.WorkbenchSession();
+      const wbAdapt = lab.getWorkbenchAdapter();
+      wbAdapt.bindSession(wbSess);
+      wbSess.attachAdapter('network', wbAdapt);
+      const wbInsp = wbInspMod.createWorkbenchInspector(makeEl('div'), wbSess, {
+        renderLabShortcuts: wbAdapt.renderWorkbenchShortcuts,
+      });
+      wbSess.setInspectionFactor('sw1.cover', 1.0);
+      wbSess.isolatePart('sw1.pcb');
+      lab.update(0.05, 2.5);
+      // Simular cambio de laboratorio en medio de un arrastre activo
+      lab.onGrab(-2, -11.5, true);
+      wbInsp.dispose();
+      wbSess.dispose();
       lab.update(0.25, 3.0);
       lab.reset();
       lab.dispose();
@@ -1103,3 +1121,212 @@ for (const tok of [
   if (!holoHtml.includes(tok)) throw new Error(`Falta integración Fase 4 Robotics (${tok}) en holo.html`);
 }
 console.log('[PASS] 27. Integración Robotics Lab industrial PBR en holo.html validada');
+
+// 28. Parallax Workbench core: AssemblyRegistry (jerarquía, ciclos, pose desde home, requisitos) e InputController
+const wbAsmMod = await import('../CABE_2R_UNC/web/workbench/assembly.js');
+const wbInpMod = await import('../CABE_2R_UNC/web/workbench/input.js');
+const asm = new wbAsmMod.AssemblyRegistry();
+asm.setDescriptors([
+  { id: 'sw1', parentId: null, label: 'Switch', kind: 'switch' },
+  {
+    id: 'sw1.cover',
+    parentId: 'sw1',
+    label: 'Tapa',
+    kind: 'cover',
+    home: { positionM: [0, 0.044, 0], quaternion: [0, 0, 0, 1] },
+    inspectionOffsetM: [0, 0.095, 0],
+    requires: ['power_off'],
+    separableVisual: true,
+    removableFunctional: true,
+  },
+]);
+// Cero deriva: calcular 50 veces desde home da exactamente el mismo valor
+const covDesc = asm.get('sw1.cover');
+for (let k = 0; k < 50; k++) {
+  const pos = wbAsmMod.computeInspectionPosition(covDesc, 1.0);
+  if (Math.abs(pos[1] - 0.139) > 1e-9) throw new Error(`Deriva detectada en computeInspectionPosition: ${pos}`);
+}
+// Validar rechazo de ciclo jerárquico y padre inexistente
+let cycleRejected = false;
+try {
+  asm.setDescriptors([
+    { id: 'a', parentId: 'b' },
+    { id: 'b', parentId: 'a' },
+  ]);
+} catch { cycleRejected = true; }
+if (!cycleRejected) throw new Error('AssemblyRegistry debe rechazar ciclos jerárquicos');
+// Validar power_off
+if (wbAsmMod.validatePartRequirements(covDesc, { powerOn: true }).code !== 'REQUIRES_POWER_OFF') {
+  throw new Error('validatePartRequirements debe exigir power_off cuando el equipo está encendido');
+}
+if (!wbAsmMod.validatePartRequirements(covDesc, { powerOn: false }).ok) {
+  throw new Error('validatePartRequirements debe permitir desmontaje cuando el equipo está apagado');
+}
+// InputController: begin -> update -> cancel
+let cancelledReason = null;
+const inpCtrl = new wbInpMod.WorkbenchInputController({ onCancel: (c) => { cancelledReason = c.reason; } });
+inpCtrl.begin('grab', 'pointer', 'cable-1');
+if (!inpCtrl.isBusy()) throw new Error('InputController debería estar ocupado tras begin()');
+inpCtrl.cancel('escape');
+if (inpCtrl.isBusy() || cancelledReason !== 'escape') throw new Error('InputController cancel(escape) falló');
+console.log('[PASS] 28. web/workbench/{assembly,input}.js validados (jerarquía, 0 deriva, power_off y cancelación)');
+
+// 29. Entrega 1 Workbench sobre Network Lab: inspección de tapa sin cortar tráfico vs desconexión P02 + deshacer + matriz de fallos
+const wbSessMod2 = await import('../CABE_2R_UNC/web/workbench/session.js');
+{
+  const makeCanvas = () => ({ width: 0, height: 0, getContext: () => ({ fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', fillRect() {}, strokeRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {}, fillText() {}, createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} }) });
+  const prevDoc = globalThis.document;
+  globalThis.document = { createElement: (t) => (t === 'canvas' ? makeCanvas() : { style: {}, children: [], setAttribute() {}, appendChild() {}, append() {}, replaceChildren() {} }), createDocumentFragment: () => ({ appendChild() {}, append() {} }) };
+  try {
+    class V3 { constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; } set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; } copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; } clone() { return new V3(this.x, this.y, this.z); } add(v) { this.x += v.x; this.y += v.y; this.z += v.z; return this; } addScaledVector(v, s) { this.x += v.x * s; this.y += v.y * s; this.z += v.z * s; return this; } negate() { this.x = -this.x; this.y = -this.y; this.z = -this.z; return this; } normalize() { return this; } lerp() { return this; } distanceTo() { return 0.1; } setScalar() { return this; } setFromMatrixPosition(m) { this.x = m.e[12]; this.y = m.e[13]; this.z = m.e[14]; return this; } applyMatrix4() { return this; } applyQuaternion() { return this; } }
+    class M4 { constructor() { this.e = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; } copy(m) { this.e = [...m.e]; return this; } clone() { return new M4().copy(this); } invert() { return new M4(); } premultiply() { return this; } }
+    class Col { setHex() { return this; } }
+    class G { constructor() { this.attributes = {}; } setAttribute(k, v) { this.attributes[k] = v; } setFromPoints() { return this; } setDrawRange() {} dispose() {} }
+    class M { constructor(o = {}) { Object.assign(this, o); this.color = new Col(); this.emissive = new Col(); } dispose() {} }
+    class T { constructor() { this.repeat = { set() {} }; } dispose() {} }
+    class O { constructor() { this.children = []; this.position = new V3(); this.rotation = new V3(); this.scale = new V3(1, 1, 1); this.userData = {}; this.visible = true; this.parent = null; this.matrixWorld = new M4(); } add(...os) { for (const o of os) { o.parent = this; this.children.push(o); } } remove(...os) { for (const o of os) { const i = this.children.indexOf(o); if (i >= 0) this.children.splice(i, 1); } } lookAt() {} updateWorldMatrix() { let x = this.position.x, y = this.position.y, z = this.position.z, p = this.parent; while (p) { x += p.position.x; y += p.position.y; z += p.position.z; p = p.parent; } this.matrixWorld.e[12] = x; this.matrixWorld.e[13] = y; this.matrixWorld.e[14] = z; } }
+    class Ms extends O { constructor(g, m) { super(); this.geometry = g; this.material = m; } }
+    const TM = { SRGBColorSpace: 'srgb', RepeatWrapping: 1000, DoubleSide: 2, Vector3: V3, Matrix4: M4, Quaternion: class { setFromRotationMatrix() {} }, Color: Col, Ray: class {}, Plane: class {}, Object3D: O, Group: O, Scene: O, Mesh: Ms, Line: Ms, LineSegments: Ms, BufferGeometry: G, BoxGeometry: G, CylinderGeometry: G, PlaneGeometry: G, RingGeometry: G, SphereGeometry: G, TorusGeometry: G, EdgesGeometry: G, TubeGeometry: G, BufferAttribute: class {}, MeshStandardMaterial: M, MeshPhysicalMaterial: M, MeshBasicMaterial: M, LineBasicMaterial: M, CanvasTexture: T, CatmullRomCurve3: class { constructor(p) { this.p = p; } getPoint() { return new V3(); } } };
+
+    const lab = netMod.createNetworkLab(TM);
+    const adapter = lab.getWorkbenchAdapter();
+    const session = new wbSessMod2.WorkbenchSession();
+    adapter.bindSession(session);
+    session.attachAdapter('network', adapter);
+
+    // 1. Pre-cablear banco y verificar identificación de estación conectada en P01 (sw1:eth1)
+    const loadRes = session.commitCommand({ type: 'load_bench', prewired: true });
+    if (!loadRes.ok) throw new Error('Pre-cableado Workbench falló');
+    session.selectPart('sw1:eth1');
+    const p1Details = session.inspectSelected();
+    const peerProp = p1Details.properties.find(([k]) => k.includes('Estación'));
+    if (!peerProp || !peerProp[1].includes('PC-LAB-01')) {
+      throw new Error(`Inspección de sw1:eth1 debe mostrar PC-LAB-01 conectada: ${JSON.stringify(p1Details.properties)}`);
+    }
+
+    // 2. Iniciar Packet Journey y separar visualmente la tapa del switch SIN cortar el tráfico
+    const pingOk1 = session.commitCommand({ type: 'run_ping', srcId: 'pc1', dstId: 'pc2' });
+    if (!pingOk1.ok || !adapter.getJourneyState().playing) {
+      throw new Error(`Ping inicial debería iniciar Packet Journey: ${JSON.stringify(pingOk1)}`);
+    }
+    const undoDepthBeforeInspect = session.undoStack.length;
+    session.setInspectionFactor('sw1.cover', 1.0);
+    lab.update(0.05, 1.0);
+    if (!adapter.getJourneyState().playing) {
+      throw new Error('Separar visualmente la tapa NO debe interrumpir Packet Journey');
+    }
+    if (session.undoStack.length !== undoDepthBeforeInspect) {
+      throw new Error('La inspección visual no debe alterar el historial científico');
+    }
+
+    // 3. Intentar desmontar funcionalmente la tapa con switch encendido -> REQUIRES_POWER_OFF
+    const remFail = session.commitCommand({ type: 'remove_part', partId: 'sw1.cover' });
+    if (remFail.ok || remFail.code !== 'REQUIRES_POWER_OFF') {
+      throw new Error(`Desmontar tapa con switch encendido debe devolver REQUIRES_POWER_OFF: ${JSON.stringify(remFail)}`);
+    }
+
+    // 4. Recomponer tapa visualmente: Packet Journey sigue activo sin reiniciarse
+    session.setInspectionFactor('sw1.cover', 0.0);
+    if (!adapter.getJourneyState().playing) {
+      throw new Error('Recomponer visualmente la tapa no debe detener Packet Journey');
+    }
+
+    // 5. Desconectar P02 (sw1:eth2) durante tráfico -> Packet Journey se detiene y nuevo ping da LINK_DOWN
+    const discRes = session.commitCommand({ type: 'disconnect_port', portId: 'sw1:eth2' });
+    if (!discRes.ok || adapter.getJourneyState().playing) {
+      throw new Error('Desconectar sw1:eth2 debe detener Packet Journey inmediatamente');
+    }
+    // Operación repetida (idempotencia)
+    const discAgain = session.commitCommand({ type: 'disconnect_port', portId: 'sw1:eth2' });
+    if (discAgain.ok || discAgain.code !== 'ALREADY_DISCONNECTED') {
+      throw new Error('Repetir desconexión en puerto libre debe devolver ALREADY_DISCONNECTED');
+    }
+    const pingDown = session.commitCommand({ type: 'run_ping', srcId: 'pc1', dstId: 'pc2' });
+    if (pingDown.ok || pingDown.code !== 'LINK_DOWN') {
+      throw new Error(`Ping tras desconectar P02 debe devolver LINK_DOWN: ${JSON.stringify(pingDown)}`);
+    }
+
+    // 6. Deshacer debe restaurar P02 y recuperar conectividad OK
+    if (!session.undo()) throw new Error('session.undo() debería restaurar sw1:eth2');
+    const pingRecovered = session.commitCommand({ type: 'run_ping', srcId: 'pc1', dstId: 'pc2' });
+    if (!pingRecovered.ok) {
+      throw new Error(`Ping tras Deshacer debe recuperarse (OK): ${JSON.stringify(pingRecovered)}`);
+    }
+
+    // 7. Matriz de fallos (PORT_OCCUPIED, VLAN_MISMATCH, IP_CONFLICT, SUBNET_MISMATCH) y recuperación con Undo
+    const occWb = session.commitCommand({ type: 'connect_cable_end', cableId: 'cable-2', endKey: 'endB', portId: 'sw1:eth1' });
+    if (occWb.ok || occWb.code !== 'PORT_OCCUPIED') {
+      throw new Error(`Conectar en sw1:eth1 ocupado vía Workbench debe devolver PORT_OCCUPIED: ${JSON.stringify(occWb)}`);
+    }
+    session.commitCommand({ type: 'set_port_vlan', portId: 'sw1:eth2', vlan: 10 });
+    if (session.commitCommand({ type: 'run_ping', srcId: 'pc1', dstId: 'pc2' }).code !== 'VLAN_MISMATCH') {
+      throw new Error('Esperado VLAN_MISMATCH tras cambiar VLAN de sw1:eth2');
+    }
+    session.undo();
+
+    session.commitCommand({ type: 'configure_ip', deviceId: 'pc2', ip: '192.168.10.10', mask: '255.255.255.0' });
+    if (session.commitCommand({ type: 'run_ping', srcId: 'pc1', dstId: 'pc2' }).code !== 'IP_CONFLICT') {
+      throw new Error('Esperado IP_CONFLICT con IP duplicada');
+    }
+    session.undo();
+
+    session.commitCommand({ type: 'configure_ip', deviceId: 'pc2', ip: '192.168.99.20', mask: '255.255.255.0' });
+    if (session.commitCommand({ type: 'run_ping', srcId: 'pc1', dstId: 'pc2' }).code !== 'SUBNET_MISMATCH') {
+      throw new Error('Esperado SUBNET_MISMATCH con subred distinta');
+    }
+    session.undo();
+
+    // 8. Apagar switch -> desmontar tapa funcionalmente -> Deshacer la reinstala
+    session.commitCommand({ type: 'toggle_power', deviceId: 'sw1' });
+    const remOk = session.commitCommand({ type: 'remove_part', partId: 'sw1.cover' });
+    if (!remOk.ok || adapter.inspect('sw1.cover').installed) {
+      throw new Error('Con switch apagado se debe poder desmontar sw1.cover');
+    }
+    session.undo();
+    if (!adapter.inspect('sw1.cover').installed) {
+      throw new Error('Deshacer debe reinstalar sw1.cover');
+    }
+    session.undo(); // encender switch de nuevo
+
+    // 9. Recuperar vista limpia aislamiento/inspección sin perder conectividad
+    session.isolatePart('sw1.pcb');
+    session.setInspectionFactor('sw1.cover', 0.8);
+    session.recoverView();
+    if (session.isolatedPartId !== null || session.getInspectionFactor('sw1.cover') !== 0) {
+      throw new Error('recoverView() debe limpiar aislamiento y separación visual');
+    }
+    if (!session.commitCommand({ type: 'run_ping', srcId: 'pc1', dstId: 'pc2' }).ok) {
+      throw new Error('recoverView() jamás debe afectar la conectividad científica');
+    }
+
+    // 10. Cancelación de arrastre 3D durante cambio de laboratorio preserva la conexión intacta
+    lab.onGrab(15.8, 6.5, true); // agarra conector en sw1:eth1
+    session.detachAdapter('lab_switch');
+    if (!adapter.commit({ type: 'run_ping', srcId: 'pc1', dstId: 'pc2' }).ok) {
+      throw new Error('Cancelar arrastre al cambiar de laboratorio debe conservar la conexión intacta');
+    }
+
+    session.dispose();
+    lab.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+}
+console.log('[PASS] 29. Entrega 1 Parallax Workbench validada (tapa sin cortar tráfico, power_off, P02 LINK_DOWN, Undo, matriz de fallos y cancelación)');
+
+// 30. Integración Workbench en holo.html y sub-ensamblajes switch (tapa/PCB/chasis) en devices.js
+for (const tok of [
+  'WorkbenchSession',
+  'createWorkbenchInspector',
+  'btn-workbench',
+  'workbench-panel',
+  'cancelActiveDragAndGestures',
+  "urlParams.get('view') === 'workbench'",
+]) {
+  if (!holoHtml.includes(tok)) throw new Error(`Falta integración Workbench (${tok}) en holo.html`);
+}
+const devSrc = fs.readFileSync(path.join(root, 'CABE_2R_UNC/web/labs/networking/devices.js'), 'utf8');
+for (const tok of ['.cover', '.pcb', '.chassis', 'applyWorkbenchVisuals', 'COVER_HOME_Y']) {
+  if (!devSrc.includes(tok)) throw new Error(`Falta sub-ensamblaje Workbench (${tok}) en devices.js`);
+}
+console.log('[PASS] 30. Integración Workbench en holo.html y sub-ensamblajes del switch en devices.js validados');

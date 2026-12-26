@@ -14,6 +14,7 @@ import { buildWorkbench3D, buildSwitch3D, buildWorkstation3D } from './networkin
 import { createCableSystem3D } from './networking/cables.js';
 import { createMaterialLibrary } from '../engine/materials.js';
 import { getProfileConfig } from '../engine/performance.js';
+import { AssemblyRegistry, validatePartRequirements } from '../workbench/assembly.js';
 
 /**
  * Calcula la ruta más corta ponderada por distancia euclídea entre srcId y dstId,
@@ -178,7 +179,16 @@ export function createNetworkLab(THREE, engineCtx = {}) {
 
   let selectedDeviceId = 'sw1';
   let selectedSwitchPortId = 'sw1:eth1';
-  let activeDrag = null; // { cableId, endKey, hoverPortId, hoverPortStatus }
+  let activeDrag = null; // { cableId, endKey, originPortId, previewPos, hoverPortId, hoverPortStatus }
+
+  // Estado mecánico y de presentación del modo Parallax Workbench (cero segundo grafo de red)
+  const assembly = new AssemblyRegistry();
+  let boundSession = null;
+  let wbPresentation = {
+    selectedPartId: null,
+    isolatedPartId: null,
+    inspectionFactors: {},
+  };
 
   // Estado del reproductor Packet Journey
   const journey = {
@@ -285,8 +295,113 @@ export function createNetworkLab(THREE, engineCtx = {}) {
     for (const [id, view] of deviceViews) {
       view.setSelected(id === selectedDeviceId);
     }
+    syncAssemblyDescriptors();
+    applyWorkbenchPresentation();
     if (cableSystem) {
-      cableSystem.syncAll(netState, portAssemblyMap, physicalGroup);
+      const prev = activeDrag ? { cableId: activeDrag.cableId, endKey: activeDrag.endKey, pos: activeDrag.previewPos } : null;
+      cableSystem.syncAll(netState, portAssemblyMap, physicalGroup, prev);
+    }
+  }
+
+  function syncAssemblyDescriptors() {
+    const list = [];
+    for (const dev of netState.devices.values()) {
+      if (dev.kind === 'switch') {
+        list.push({
+          id: dev.id,
+          parentId: null,
+          label: `${dev.label} (Switch 8P)`,
+          alias: 'SW',
+          kind: 'switch',
+          home: { positionM: [...dev.pos], quaternion: [0, 0, 0, 1] },
+        });
+        list.push({
+          id: `${dev.id}.chassis`,
+          parentId: dev.id,
+          label: 'Chasis 1U y panel frontal',
+          alias: 'CHASIS',
+          kind: 'chassis',
+          home: { positionM: [0, 0, 0], quaternion: [0, 0, 0, 1] },
+        });
+        list.push({
+          id: `${dev.id}.pcb`,
+          parentId: dev.id,
+          label: 'Placa PCB interna y ASIC',
+          alias: 'PCB',
+          kind: 'pcb',
+          home: { positionM: [0, 0.014, 0], quaternion: [0, 0, 0, 1] },
+        });
+        list.push({
+          id: `${dev.id}.cover`,
+          parentId: dev.id,
+          label: 'Tapa superior del switch',
+          alias: 'TAPA',
+          kind: 'cover',
+          home: { positionM: [0, 0.044, 0], quaternion: [0, 0, 0, 1] },
+          inspectionOffsetM: [0, 0.095, 0],
+          removalAxisLocal: [0, 1, 0],
+          requires: ['power_off'],
+          separableVisual: true,
+          removableFunctional: true,
+        });
+        dev.portIds.forEach((pid, idx) => {
+          const pAlias = `P${String(idx + 1).padStart(2, '0')}`;
+          list.push({
+            id: pid,
+            parentId: `${dev.id}.chassis`,
+            label: `Puerto ${pAlias} (eth${idx + 1})`,
+            alias: pAlias,
+            kind: 'port',
+            home: { positionM: [0, 0.022, 0.0845], quaternion: [0, 0, 0, 1] },
+          });
+        });
+      } else {
+        list.push({
+          id: dev.id,
+          parentId: null,
+          label: `${dev.label} (${dev.ip})`,
+          alias: dev.id.toUpperCase(),
+          kind: 'workstation',
+          home: { positionM: [...dev.pos], quaternion: [0, 0, 0, 1] },
+        });
+        for (const pid of dev.portIds) {
+          list.push({
+            id: pid,
+            parentId: dev.id,
+            label: `NIC ${dev.label} (eth0)`,
+            alias: 'NIC',
+            kind: 'port',
+            home: { positionM: [0, 0.026, 0.066], quaternion: [0, 0, 0, 1] },
+          });
+        }
+      }
+    }
+    for (const cab of netState.cables.values()) {
+      list.push({
+        id: cab.id,
+        parentId: null,
+        label: cab.label,
+        alias: cab.id.toUpperCase(),
+        kind: 'cable',
+        home: { positionM: [...cab.endA.pos], quaternion: [0, 0, 0, 1] },
+      });
+    }
+    assembly.setDescriptors(list);
+  }
+
+  function applyWorkbenchPresentation() {
+    const isolatedIds = wbPresentation.isolatedPartId
+      ? assembly.getSubtreeIds(wbPresentation.isolatedPartId)
+      : null;
+    for (const [id, view] of deviceViews) {
+      if (typeof view.applyWorkbenchVisuals !== 'function') continue;
+      const coverId = `${id}.cover`;
+      view.applyWorkbenchVisuals({
+        selectedPartId: activeDrag ? null : wbPresentation.selectedPartId,
+        isolatedIds,
+        coverFactor: wbPresentation.inspectionFactors[coverId] || 0,
+        coverInstalled: assembly.isInstalled(coverId),
+      });
     }
   }
 
@@ -375,15 +490,13 @@ export function createNetworkLab(THREE, engineCtx = {}) {
     const cable = netState.cables.get(cableId);
     if (!cable) return false;
     const curPos = getCableEndLocalPosition(cable, endKey, new THREE.Vector3());
-    if (cable[endKey].portId) {
-      netState.disconnectCableEnd(cableId, endKey, {
-        dropPos: [curPos.x, DRAG_HEIGHT_M, curPos.z + 0.03],
-      });
-      stopPacketJourney();
-    }
+    // Operación indivisible: durante el arrastre solo se muestra vista previa;
+    // netState y Packet Journey NO se alteran hasta confirmar al soltar.
     activeDrag = {
       cableId,
       endKey,
+      originPortId: cable[endKey].portId || null,
+      previewPos: [curPos.x, DRAG_HEIGHT_M, Math.min(0.19, curPos.z + 0.02)],
       hoverPortId: null,
       hoverPortStatus: 'none',
     };
@@ -462,18 +575,28 @@ export function createNetworkLab(THREE, engineCtx = {}) {
     } else if (liveDom.hoverBanner) {
       liveDom.hoverBanner.textContent = atLimit
         ? 'Límite físico de longitud del cable alcanzado'
-        : 'Acerca el conector RJ45 a un puerto libre';
+        : 'Acerca el conector RJ45 a un puerto libre (Esc para cancelar)';
     }
 
     if (cableSystem) {
       cableSystem.setPlugHighlight(cable.id, activeDrag.endKey, atLimit ? 'limit' : 'grab');
     }
-    netState.setCableEndFreePos(cable.id, activeDrag.endKey, [x, y, z]);
+    activeDrag.previewPos = [x, y, z];
+  }
+
+  function cancelPlugDrag() {
+    if (!activeDrag) return false;
+    clearPortHighlights();
+    if (cableSystem) cableSystem.setPlugHighlight(null, null, 'idle');
+    activeDrag = null;
+    applyWorkbenchPresentation();
+    if (liveDom.hoverBanner) liveDom.hoverBanner.textContent = 'Gesto cancelado · Estado confirmado intacto';
+    return true;
   }
 
   function endPlugDrag() {
     if (!activeDrag) return;
-    const { cableId, endKey, hoverPortId, hoverPortStatus } = activeDrag;
+    const { cableId, endKey, originPortId, previewPos, hoverPortId, hoverPortStatus } = activeDrag;
     clearPortHighlights();
     if (cableSystem) cableSystem.setPlugHighlight(null, null, 'idle');
     activeDrag = null;
@@ -481,30 +604,69 @@ export function createNetworkLab(THREE, engineCtx = {}) {
     const cable = netState.cables.get(cableId);
     if (!cable) return;
 
+    const beforeSnap = boundSession ? wbAdapter.snapshot() : null;
+    let commitMessage = '';
+
     if (hoverPortId && hoverPortStatus === 'compatible') {
-      const res = netState.connectCableEnd(cableId, endKey, hoverPortId);
-      if (res.ok) {
-        journey.lastOk = null;
-        journey.lastCode = res.linkUp ? 'LINK_UP' : 'PLUGGED';
-        journey.lastMessage = res.linkUp
-          ? `Enlace físico activo en ${hoverPortId} (1000BASE-T).`
-          : `Conector insertado en ${hoverPortId}. Conecta el otro extremo para subir enlace.`;
+      if (hoverPortId !== originPortId) {
+        const res = netState.connectCableEnd(cableId, endKey, hoverPortId);
+        if (res.ok) {
+          journey.lastOk = null;
+          journey.lastCode = res.linkUp ? 'LINK_UP' : 'PLUGGED';
+          journey.lastMessage = res.linkUp
+            ? `Enlace físico activo en ${hoverPortId} (1000BASE-T).`
+            : `Conector insertado en ${hoverPortId}. Conecta el otro extremo para subir enlace.`;
+          commitMessage = journey.lastMessage;
+        }
       }
     } else if (hoverPortId && hoverPortStatus === 'occupied') {
+      // Rechazo limpio: no altera el puerto ocupado ni desconecta el extremo previo si estaba enchufado
       netState.log('warn', `Puerto ${hoverPortId} ocupado: no acepta un segundo conector.`);
       journey.lastOk = false;
       journey.lastCode = 'PORT_OCCUPIED';
-      journey.lastMessage = `Puerto ${hoverPortId} ya está ocupado. Desconecta el cable existente primero.`;
-      const p = cable[endKey].pos;
-      netState.setCableEndFreePos(cableId, endKey, [p[0], BENCH_DROP_Y, Math.min(0.18, p[2] + 0.03)]);
+      journey.lastMessage = `Puerto ${hoverPortId} ya está ocupado. El cable previo permanece intacto.`;
+      if (!originPortId) {
+        netState.setCableEndFreePos(cableId, endKey, [previewPos[0], BENCH_DROP_Y, Math.min(0.18, previewPos[2] + 0.03)]);
+      }
+    } else if (originPortId) {
+      // Desconexión funcional confirmada al soltar en el banco libre
+      netState.disconnectCableEnd(cableId, endKey, {
+        dropPos: [previewPos[0], BENCH_DROP_Y, previewPos[2]],
+      });
+      stopPacketJourney();
+      journey.lastOk = false;
+      journey.lastCode = 'LINK_DOWN';
+      journey.lastMessage = `Cable desconectado de ${originPortId}. Enlace físico caído.`;
+      commitMessage = journey.lastMessage;
     } else {
-      const p = cable[endKey].pos;
-      netState.setCableEndFreePos(cableId, endKey, [p[0], BENCH_DROP_Y, p[2]]);
+      netState.setCableEndFreePos(cableId, endKey, [previewPos[0], BENCH_DROP_Y, previewPos[2]]);
     }
 
+    if (boundSession && commitMessage) {
+      boundSession.recordExternalCommit(beforeSnap, commitMessage);
+    }
+    applyWorkbenchPresentation();
     if (liveDom.hoverBanner) liveDom.hoverBanner.textContent = 'Listo · Arrastra un conector RJ45 en 3D';
     updateJourneyDom();
     if (rerenderControls && subMode === 'physical') rerenderControls();
+  }
+
+  function isObjectVisibleInHierarchy(obj) {
+    let cur = obj;
+    while (cur && cur !== physicalGroup) {
+      if (cur.visible === false) return false;
+      cur = cur.parent;
+    }
+    return true;
+  }
+
+  function findPartIdFromObject(obj) {
+    let cur = obj;
+    while (cur && cur !== physicalGroup) {
+      if (cur.userData && cur.userData.partId) return cur.userData.partId;
+      cur = cur.parent;
+    }
+    return null;
   }
 
   function findDeviceIdFromObject(obj) {
@@ -515,6 +677,427 @@ export function createNetworkLab(THREE, engineCtx = {}) {
     }
     return null;
   }
+
+  // --- Adaptador oficial Parallax Workbench (autoridad científica: netState) ---
+  function getPortStatusTag(port) {
+    if (!port) return '';
+    if (!port.adminUp) return 'ADMIN OFF';
+    if (port.linkUp) return 'LINK UP';
+    if (port.occupiedBy) return 'SIN ENLACE';
+    return 'LIBRE';
+  }
+
+  const wbAdapter = {
+    bindSession(session) {
+      boundSession = session || null;
+    },
+
+    listParts() {
+      syncAssemblyDescriptors();
+      return assembly.list().map((p) => {
+        let statusTag = '';
+        if (p.kind === 'port') {
+          statusTag = getPortStatusTag(netState.ports.get(p.id));
+        } else if (p.kind === 'switch' || p.kind === 'workstation') {
+          const d = netState.devices.get(p.id);
+          statusTag = d && d.powerOn ? 'ON' : 'OFF';
+        } else if (p.kind === 'cable') {
+          const c = netState.cables.get(p.id);
+          statusTag = c && c.endA.portId && c.endB.portId ? 'CONECTADO' : 'SUELTO';
+        }
+        return { ...p, statusTag };
+      });
+    },
+
+    inspect(partId) {
+      syncAssemblyDescriptors();
+      const desc = assembly.get(partId);
+      if (!desc) return null;
+      const installed = assembly.isInstalled(partId);
+      const properties = [];
+      const actions = [];
+
+      if (desc.kind === 'cover') {
+        const sw = netState.devices.get(desc.parentId);
+        const curF = wbPresentation.inspectionFactors[partId] || 0;
+        properties.push(['Estado mecánico', installed ? 'Instalada en chasis' : 'Desmontada en bandeja']);
+        properties.push(['Separación visual', `${Math.round(curF * 100)}% (solo inspección local)`]);
+        properties.push(['Energía del switch', sw && sw.powerOn ? 'ENCENDIDO (requiere apagar para desmontar)' : 'APAGADO (seguro para desmontar)']);
+        properties.push(['Requisito funcional', 'power_off']);
+
+        if (installed) {
+          actions.push({
+            label: curF > 0.5 ? 'Recomponer tapa (visual)' : 'Separar tapa (visual)',
+            visualFactor: curF > 0.5 ? 0 : 1,
+            pressed: curF > 0.5,
+          });
+          actions.push({
+            label: 'Desmontar tapa (funcional)',
+            command: { type: 'remove_part', partId },
+          });
+        } else {
+          actions.push({
+            label: 'Reinstalar tapa',
+            command: { type: 'install_part', partId },
+          });
+        }
+      } else if (desc.kind === 'pcb') {
+        const sw = netState.devices.get(desc.parentId);
+        const macCount = sw ? Object.keys(sw.macTable || {}).length : 0;
+        properties.push(['Componente', 'Conmutador Gigabit L2 + etapa magnética 8P']);
+        properties.push(['Alimentación', sw && sw.powerOn ? 'Activa (LED PWR verde)' : 'Sin energía']);
+        properties.push(['Entradas tabla MAC', String(macCount)]);
+        if (sw) {
+          actions.push({
+            label: sw.powerOn ? 'Apagar switch' : 'Encender switch',
+            command: { type: 'toggle_power', deviceId: sw.id },
+            pressed: sw.powerOn,
+          });
+        }
+      } else if (desc.kind === 'port') {
+        const port = netState.ports.get(partId);
+        const dev = port ? netState.devices.get(port.deviceId) : null;
+        const peer = port ? netState.getPeerConnection(port.id) : null;
+        const peerDev = peer && peer.toPort ? netState.devices.get(peer.toPort.deviceId) : null;
+        const cable = port && port.occupiedBy ? netState.cables.get(port.occupiedBy.cableId) : null;
+
+        properties.push(['Equipo soporte', dev ? `${dev.label} (${dev.powerOn ? 'ON' : 'OFF'})` : '—']);
+        properties.push(['Enlace físico', port && port.linkUp ? 'LINK UP (1000BASE-T)' : 'LINK DOWN']);
+        properties.push(['Estado Admin', port && port.adminUp ? 'Habilitado (UP)' : 'Deshabilitado (DOWN)']);
+        properties.push(['VLAN', port ? `VLAN ${port.vlan}` : '—']);
+        properties.push(['Cable conectado', cable ? `${cable.label} (${port.occupiedBy.endKey === 'endA' ? 'extremo A' : 'extremo B'})` : 'Libre']);
+        properties.push([
+          'Estación / par conectado',
+          peerDev
+            ? `${peerDev.label}${peerDev.ip ? ` (${peerDev.ip})` : ''} · ${peer.toPort.id}`
+            : (cable ? 'Otro extremo suelto en el banco' : 'Ninguna'),
+        ]);
+
+        if (port && port.occupiedBy) {
+          actions.push({
+            label: 'Desconectar cable',
+            command: { type: 'disconnect_port', portId: port.id },
+          });
+        }
+        if (port) {
+          actions.push({
+            label: port.adminUp ? 'Deshabilitar puerto' : 'Habilitar puerto',
+            command: { type: 'toggle_port_admin', portId: port.id },
+            pressed: port.adminUp,
+          });
+          actions.push({
+            label: `Cambiar a VLAN ${port.vlan === 1 ? 10 : 1}`,
+            command: { type: 'set_port_vlan', portId: port.id, vlan: port.vlan === 1 ? 10 : 1 },
+            pressed: port.vlan !== 1,
+          });
+        }
+      } else if (desc.kind === 'switch' || desc.kind === 'chassis') {
+        const swId = desc.kind === 'switch' ? desc.id : desc.parentId;
+        const sw = netState.devices.get(swId);
+        if (sw) {
+          const upPorts = sw.portIds.filter((pid) => netState.ports.get(pid)?.linkUp).length;
+          properties.push(['Modelo', sw.model]);
+          properties.push(['Energía', sw.powerOn ? 'ON' : 'OFF']);
+          properties.push(['Puertos activos', `${upPorts}/${sw.portIds.length} UP`]);
+          properties.push(['Tapa superior', assembly.isInstalled(`${sw.id}.cover`) ? 'Instalada' : 'En bandeja']);
+          properties.push(['Tabla MAC', Object.keys(sw.macTable || {}).length ? Object.entries(sw.macTable).map(([m, p]) => `${m}→${p.split(':')[1]}`).join(', ') : 'Vacía']);
+          actions.push({
+            label: sw.powerOn ? '⚡ Apagar switch' : '⚡ Encender switch',
+            command: { type: 'toggle_power', deviceId: sw.id },
+            pressed: sw.powerOn,
+          });
+        }
+      } else if (desc.kind === 'workstation') {
+        const pc = netState.devices.get(desc.id);
+        const port = pc ? netState.ports.get(pc.portIds[0]) : null;
+        if (pc) {
+          properties.push(['IPv4 / Máscara', `${pc.ip} / ${pc.mask}`]);
+          properties.push(['Energía', pc.powerOn ? 'ON' : 'OFF']);
+          properties.push(['Interfaz eth0', port && port.linkUp ? 'LINK UP 1000Mb/s' : 'NO CARRIER']);
+          properties.push(['Caché ARP', Object.keys(pc.arpTable || {}).length ? Object.entries(pc.arpTable).map(([ip, m]) => `${ip}→${m}`).join(', ') : 'Vacía']);
+          actions.push({
+            label: pc.powerOn ? '⚡ Apagar PC' : '⚡ Encender PC',
+            command: { type: 'toggle_power', deviceId: pc.id },
+            pressed: pc.powerOn,
+          });
+          if (port && port.occupiedBy) {
+            actions.push({
+              label: 'Desconectar RJ45',
+              command: { type: 'disconnect_port', portId: port.id },
+            });
+          }
+        }
+      } else if (desc.kind === 'cable') {
+        const cab = netState.cables.get(desc.id);
+        if (cab) {
+          properties.push(['Extremo A', cab.endA.portId || 'Suelto en banco']);
+          properties.push(['Extremo B', cab.endB.portId || 'Suelto en banco']);
+          properties.push(['Longitud máx.', `${Math.round(cab.maxLengthM * 100)} cm`]);
+          if (cab.endA.portId) {
+            actions.push({
+              label: `Desconectar A (${cab.endA.portId})`,
+              command: { type: 'disconnect_port', portId: cab.endA.portId },
+            });
+          }
+          if (cab.endB.portId) {
+            actions.push({
+              label: `Desconectar B (${cab.endB.portId})`,
+              command: { type: 'disconnect_port', portId: cab.endB.portId },
+            });
+          }
+        }
+      }
+
+      return {
+        ...desc,
+        installed,
+        properties,
+        actions,
+      };
+    },
+
+    preview(presentation = {}) {
+      wbPresentation = {
+        selectedPartId: presentation.selectedPartId ?? wbPresentation.selectedPartId,
+        isolatedPartId: presentation.isolatedPartId !== undefined ? presentation.isolatedPartId : wbPresentation.isolatedPartId,
+        inspectionFactors: presentation.inspectionFactors ? { ...presentation.inspectionFactors } : wbPresentation.inspectionFactors,
+      };
+      applyWorkbenchPresentation();
+    },
+
+    cancelPreview() {
+      return cancelPlugDrag();
+    },
+
+    commit(command) {
+      if (!command || typeof command !== 'object') {
+        return { ok: false, code: 'INVALID_COMMAND', message: 'Comando inválido.' };
+      }
+
+      if (command.type === 'remove_part') {
+        const desc = assembly.get(command.partId);
+        if (!desc || !desc.removableFunctional) {
+          return { ok: false, code: 'NOT_REMOVABLE', message: 'Esta pieza solo admite inspección visual.' };
+        }
+        if (!assembly.isInstalled(desc.id)) {
+          return { ok: false, code: 'ALREADY_REMOVED', noop: true, message: `"${desc.label}" ya está desmontada en la bandeja.` };
+        }
+        const parentDev = desc.parentId ? netState.devices.get(desc.parentId) : null;
+        const reqCheck = validatePartRequirements(desc, {
+          powerOn: parentDev ? parentDev.powerOn : false,
+          deviceLabel: parentDev ? parentDev.label : desc.parentId,
+        });
+        if (!reqCheck.ok) return reqCheck;
+
+        assembly.setInstalled(desc.id, false);
+        applyWorkbenchPresentation();
+        return {
+          ok: true,
+          code: 'PART_REMOVED',
+          message: `"${desc.label}" desmontada a la bandeja de piezas.`,
+        };
+      }
+
+      if (command.type === 'install_part') {
+        const desc = assembly.get(command.partId);
+        if (!desc) return { ok: false, code: 'UNKNOWN_PART', message: 'Pieza inexistente.' };
+        if (assembly.isInstalled(desc.id)) {
+          return { ok: false, code: 'ALREADY_INSTALLED', noop: true, message: `"${desc.label}" ya está instalada.` };
+        }
+        assembly.setInstalled(desc.id, true);
+        applyWorkbenchPresentation();
+        return {
+          ok: true,
+          code: 'PART_INSTALLED',
+          message: `"${desc.label}" reinstalada en el equipo.`,
+        };
+      }
+
+      if (command.type === 'disconnect_port') {
+        const port = netState.ports.get(command.portId);
+        if (!port) return { ok: false, code: 'UNKNOWN_PORT', message: 'Puerto inexistente.' };
+        if (!port.occupiedBy) {
+          return { ok: false, code: 'ALREADY_DISCONNECTED', noop: true, message: `Puerto ${port.id} ya está libre.` };
+        }
+        const { cableId, endKey } = port.occupiedBy;
+        netState.disconnectCableEnd(cableId, endKey);
+        stopPacketJourney();
+        journey.lastOk = false;
+        journey.lastCode = 'LINK_DOWN';
+        journey.lastMessage = `Cable retirado de ${port.id}. Enlace físico caído (LED apagado).`;
+        updateJourneyDom();
+        return { ok: true, code: 'LINK_DOWN', message: journey.lastMessage };
+      }
+
+      if (command.type === 'connect_cable_end') {
+        const res = netState.connectCableEnd(command.cableId, command.endKey, command.portId);
+        if (!res.ok) {
+          return {
+            ok: false,
+            code: res.code,
+            message: res.code === 'PORT_OCCUPIED'
+              ? `Puerto ${command.portId} ocupado: cable previo intacto.`
+              : `No se pudo conectar en ${command.portId} (${res.code}).`,
+          };
+        }
+        return {
+          ok: true,
+          code: res.linkUp ? 'LINK_UP' : 'PLUGGED',
+          message: res.linkUp ? `Enlace activo en ${command.portId}.` : `Conectado en ${command.portId}.`,
+        };
+      }
+
+      if (command.type === 'toggle_power') {
+        const dev = netState.devices.get(command.deviceId);
+        if (!dev) return { ok: false, code: 'UNKNOWN_DEVICE', message: 'Equipo inexistente.' };
+        netState.setDevicePower(dev.id, !dev.powerOn);
+        if (!dev.powerOn) stopPacketJourney();
+        return { ok: true, code: dev.powerOn ? 'POWER_ON' : 'POWER_OFF', message: `${dev.label} ${dev.powerOn ? 'encendido' : 'apagado'}.` };
+      }
+
+      if (command.type === 'toggle_port_admin') {
+        const port = netState.ports.get(command.portId);
+        if (!port) return { ok: false, code: 'UNKNOWN_PORT', message: 'Puerto inexistente.' };
+        netState.setPortAdmin(port.id, !port.adminUp);
+        if (!port.adminUp) stopPacketJourney();
+        return { ok: true, code: port.adminUp ? 'PORT_UP' : 'PORT_ADMIN_DOWN', message: `Puerto ${port.id} ${port.adminUp ? 'habilitado' : 'deshabilitado'}.` };
+      }
+
+      if (command.type === 'set_port_vlan') {
+        const port = netState.ports.get(command.portId);
+        if (!port) return { ok: false, code: 'UNKNOWN_PORT', message: 'Puerto inexistente.' };
+        if (port.vlan === command.vlan) {
+          return { ok: false, code: 'NOOP', noop: true, message: `Puerto ${port.id} ya está en VLAN ${port.vlan}.` };
+        }
+        netState.setPortVlan(port.id, command.vlan);
+        return { ok: true, code: 'VLAN_UPDATED', message: `Puerto ${port.id} asignado a VLAN ${port.vlan}.` };
+      }
+
+      if (command.type === 'configure_ip') {
+        const res = netState.configureHostIp(command.deviceId, command.ip, command.mask, command.gateway);
+        if (!res.ok) return { ok: false, code: res.code, message: 'No se pudo configurar IPv4.' };
+        return { ok: true, code: 'IP_UPDATED', message: `${command.deviceId} configurado: ${command.ip}/${command.mask}.` };
+      }
+
+      if (command.type === 'load_bench') {
+        stopPacketJourney();
+        netState.loadInitialBench({ prewired: Boolean(command.prewired) });
+        syncAssemblyDescriptors();
+        for (const d of assembly.list()) assembly.setInstalled(d.id, true);
+        journey.lastOk = null;
+        journey.lastCode = command.prewired ? 'LINK_UP' : 'READY';
+        journey.lastMessage = command.prewired
+          ? 'Banco pre-cableado (PC1↔P01, PC2↔P02). Listo para Packet Journey e inspección de tapa.'
+          : 'Banco listo sin cables.';
+        updateJourneyDom();
+        return { ok: true, code: journey.lastCode, message: journey.lastMessage };
+      }
+
+      if (command.type === 'run_ping') {
+        const res = runPing(command.srcId || 'pc1', command.dstId || 'pc2');
+        return {
+          ok: res.ok,
+          code: res.code,
+          recordHistory: false,
+          message: res.message,
+          pingResult: res,
+        };
+      }
+
+      return { ok: false, code: 'UNSUPPORTED_COMMAND', message: `Comando no soportado: ${command.type}` };
+    },
+
+    snapshot() {
+      return {
+        schema: 'parallax.workbench.network.v1',
+        network: netState.serialize(),
+        assembly: assembly.snapshot(),
+      };
+    },
+
+    restore(snap) {
+      if (!snap || snap.schema !== 'parallax.workbench.network.v1' || !snap.network) return false;
+      cancelPlugDrag();
+      stopPacketJourney();
+      netState.restore(snap.network);
+      syncHardwareMeshes();
+      if (snap.assembly) assembly.restore(snap.assembly);
+      applyWorkbenchPresentation();
+      journey.lastOk = null;
+      journey.lastCode = 'RESTORED';
+      journey.lastMessage = 'Estado de red restaurado desde el historial.';
+      updateJourneyDom();
+      return true;
+    },
+
+    reset() {
+      cancelPlugDrag();
+      stopPacketJourney();
+      netState.loadInitialBench({ prewired: true });
+      syncHardwareMeshes();
+      for (const d of assembly.list()) assembly.setInstalled(d.id, true);
+      applyWorkbenchPresentation();
+      journey.lastOk = null;
+      journey.lastCode = 'LINK_UP';
+      journey.lastMessage = 'Experimento reiniciado (PC1↔P01 y PC2↔P02 conectados).';
+      updateJourneyDom();
+    },
+
+    getJourneyState() {
+      return {
+        playing: journey.playing,
+        stepCount: journey.steps.length,
+        stepIdx: journey.stepIdx,
+        lastCode: journey.lastCode,
+        lastOk: journey.lastOk,
+        lastMessage: journey.lastMessage,
+      };
+    },
+
+    renderWorkbenchShortcuts(frag, mkTitle, mkBtn) {
+      frag.appendChild(mkTitle('Ejercicio guiado · Red + Packet Journey'));
+      const g = document.createElement('div');
+      g.className = 'btn-grid';
+      g.append(
+        mkBtn('Pre-cablear banco', () => boundSession && boundSession.commitCommand({ type: 'load_bench', prewired: true })),
+        mkBtn('Ping PC1 → PC2', () => boundSession && boundSession.commitCommand({ type: 'run_ping', srcId: 'pc1', dstId: 'pc2' })),
+        mkBtn(journey.playing ? '⏸ Pausa tráfico' : '▶ Reanudar tráfico', () => {
+          if (journey.steps.length === 0) return;
+          journey.playing = !journey.playing;
+          if (boundSession) boundSession.emit();
+        }, null, journey.steps.length === 0),
+        mkBtn('⏭ Paso paquete', () => {
+          stepPacketJourneyForward();
+          if (boundSession) boundSession.emit();
+        }, null, journey.steps.length === 0),
+      );
+      frag.appendChild(g);
+
+      const st = journey.steps[journey.stepIdx];
+      const box = document.createElement('div');
+      box.className = 'net-card';
+      const head = document.createElement('div');
+      head.className = 'net-card-head';
+      const bdg = document.createElement('span');
+      bdg.className = 'net-badge ' + (journey.lastOk === true ? 'ok' : (journey.lastOk === false ? 'err' : 'idle'));
+      bdg.textContent = journey.lastCode;
+      const ttl = document.createElement('span');
+      ttl.className = 'net-step-title';
+      ttl.textContent = st ? `Paso ${journey.stepIdx + 1}/${journey.steps.length} · ${st.layer}` : 'Packet Journey';
+      head.append(bdg, ttl);
+      const pre = document.createElement('pre');
+      pre.className = 'net-headers';
+      pre.textContent = st
+        ? [st.summary, ...Object.entries(st.headers || {}).map(([k, v]) => `${k}: ${v}`)].join('\n')
+        : journey.lastMessage;
+      box.append(head, pre);
+      frag.appendChild(box);
+    },
+
+    dispose() {
+      boundSession = null;
+    },
+  };
 
   function rayToPhysicalLocalPlane(raycaster, outVec) {
     physicalGroup.updateWorldMatrix(true, false);
@@ -715,11 +1298,14 @@ export function createNetworkLab(THREE, engineCtx = {}) {
 
     init() { return this; },
     mount() { syncHardwareMeshes(); },
+    getWorkbenchAdapter() { return wbAdapter; },
+    cancelActiveGesture() { return cancelPlugDrag(); },
 
     handleInteraction(ev = {}) {
       if (ev.type === 'pointerdown' && ev.raycaster) return this.onPointerDown(ev.raycaster, ev.isPrimary !== false);
       if (ev.type === 'pointermove' && ev.raycaster) return this.onPointerMove(ev.raycaster);
       if (ev.type === 'pointerup') return this.onPointerUp();
+      if (ev.type === 'cancel') return this.cancelActiveGesture();
       if (ev.type === 'grab') return this.onGrab(ev.xCm || 0, ev.yCm || 0, Boolean(ev.active));
       return { handled: false, captured: false };
     },
@@ -784,15 +1370,19 @@ export function createNetworkLab(THREE, engineCtx = {}) {
         }
       }
 
-      // 2. Clic en equipo físico -> seleccionar en Inspector sin bloquear órbita
+      // 2. Clic en pieza/puerto/equipo físico visible -> seleccionar en Workbench e Inspector sin bloquear órbita
       const devGroups = [...deviceViews.values()].map((v) => v.group);
-      const devHits = raycaster.intersectObjects(devGroups, true);
+      const devHits = raycaster.intersectObjects(devGroups, true).filter((h) => isObjectVisibleInHierarchy(h.object));
       if (devHits.length > 0) {
+        const partId = findPartIdFromObject(devHits[0].object);
         const devId = findDeviceIdFromObject(devHits[0].object);
         if (devId && devId !== selectedDeviceId) {
           selectedDeviceId = devId;
           for (const [id, view] of deviceViews) view.setSelected(id === selectedDeviceId);
-          if (rerenderControls) rerenderControls();
+          if (rerenderControls && !boundSession) rerenderControls();
+        }
+        if (boundSession && partId) {
+          boundSession.selectPart(partId);
         }
       }
       return { handled: true, captured: false };
@@ -905,7 +1495,12 @@ export function createNetworkLab(THREE, engineCtx = {}) {
 
       if (subMode === 'physical') {
         const nowMs = Date.now();
-        if (cableSystem) cableSystem.syncAll(netState, portAssemblyMap, physicalGroup);
+        if (cableSystem) {
+          const dragPrev = activeDrag
+            ? { cableId: activeDrag.cableId, endKey: activeDrag.endKey, pos: activeDrag.previewPos }
+            : null;
+          cableSystem.syncAll(netState, portAssemblyMap, physicalGroup, dragPrev);
+        }
 
         // Avanzar animación del Packet Journey
         if (journey.steps.length > 0 && cableSystem) {
@@ -1419,6 +2014,8 @@ export function createNetworkLab(THREE, engineCtx = {}) {
     },
 
     dispose() {
+      cancelPlugDrag();
+      boundSession = null;
       unsubscribeNet();
       if (benchView) benchView.dispose();
       for (const view of deviceViews.values()) view.dispose();

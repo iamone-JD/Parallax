@@ -45,6 +45,7 @@ function buildRj45PortAssembly(THREE, mats, portId, portLabel) {
   // Marco EMI de acero cepillado
   const shieldGeo = new THREE.BoxGeometry(0.017, 0.0145, 0.005);
   const shield = new THREE.Mesh(shieldGeo, mats.brushedSteel);
+  shield.userData = { partId: portId, portId };
   group.add(shield);
   disposables.push(shieldGeo);
 
@@ -52,6 +53,7 @@ function buildRj45PortAssembly(THREE, mats, portId, portLabel) {
   const cavGeo = new THREE.BoxGeometry(0.013, 0.0105, 0.006);
   const cavity = new THREE.Mesh(cavGeo, mats.darkCavity);
   cavity.position.z = 0.0005;
+  cavity.userData = { partId: portId, portId };
   group.add(cavity);
   disposables.push(cavGeo);
 
@@ -130,12 +132,15 @@ function buildRj45PortAssembly(THREE, mats, portId, portLabel) {
       }
     },
     setHighlight(mode) {
-      // mode: 'none' | 'compatible' | 'occupied'
+      // mode: 'none' | 'compatible' | 'occupied' | 'selected'
       if (mode === 'none') {
         highlightRing.visible = false;
       } else if (mode === 'compatible') {
         highlightRing.visible = true;
         ringMat.color.setHex(0x00e5ff);
+      } else if (mode === 'selected') {
+        highlightRing.visible = true;
+        ringMat.color.setHex(0x34d399);
       } else {
         highlightRing.visible = true;
         ringMat.color.setHex(0xf87171);
@@ -187,77 +192,103 @@ export function buildWorkbench3D(THREE, mats) {
 }
 
 /**
- * Switch Gigabit gestionado 1U de 8 puertos RJ45 con chasis de aluminio,
- * orejas de rack, rejillas, placa serigrafiada y LEDs independientes.
+ * Switch Gigabit gestionado 1U de 8 puertos RJ45 con sub-ensamblajes separados para Workbench:
+ * - Chasis inferior y panel frontal con 8 puertos RJ45 anclados (`<id>.chassis`)
+ * - Placa electrónica interna PCB + ASIC/disipador + módulos magnéticos (`<id>.pcb`)
+ * - Tapa superior anodizada con ventilación y tornillos de esquina (`<id>.cover`, separable)
  */
 export function buildSwitch3D(THREE, mats, device) {
   const group = new THREE.Group();
   group.name = `device-${device.id}`;
-  group.userData = { deviceId: device.id, kind: 'switch' };
+  group.userData = { deviceId: device.id, partId: device.id, kind: 'switch' };
   group.position.set(device.pos[0], device.pos[1], device.pos[2]);
 
   const disposables = [];
   const portAssemblies = new Map();
+  const partMeshes = []; // { mesh, partId, origMat }
+
+  // Material local de atenuación para aislamiento no destructivo (jamás muta materialLib)
+  const dimMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.75,
+    metalness: 0.1,
+    transparent: true,
+    opacity: 0.14,
+    depthWrite: false,
+  });
+  disposables.push(dimMat);
+
+  const chassisId = `${device.id}.chassis`;
+  const pcbId = `${device.id}.pcb`;
+  const coverId = `${device.id}.cover`;
+
+  const regMesh = (mesh, partId) => {
+    mesh.userData = { ...(mesh.userData || {}), deviceId: device.id, partId };
+    partMeshes.push({ mesh, partId, origMat: mesh.material });
+    return mesh;
+  };
+
+  const chassisGroup = new THREE.Group();
+  chassisGroup.name = chassisId;
+  const pcbGroup = new THREE.Group();
+  pcbGroup.name = pcbId;
+  const coverGroup = new THREE.Group();
+  coverGroup.name = coverId;
+  const COVER_HOME_Y = 0.044;
+  coverGroup.position.set(0, COVER_HOME_Y, 0);
+  group.add(chassisGroup, pcbGroup, coverGroup);
 
   // Patas de goma anti-vibración
   const footGeo = new THREE.CylinderGeometry(0.009, 0.01, 0.004, 14);
   disposables.push(footGeo);
   for (const [fx, fz] of [[-0.125, -0.06], [0.125, -0.06], [-0.125, 0.06], [0.125, 0.06]]) {
-    const foot = new THREE.Mesh(footGeo, mats.rubber);
+    const foot = regMesh(new THREE.Mesh(footGeo, mats.rubber), chassisId);
     foot.position.set(fx, 0.002, fz);
-    group.add(foot);
+    chassisGroup.add(foot);
   }
 
-  // Chasis principal 1U (0.29 x 0.044 x 0.165 m)
-  const bodyGeo = new THREE.BoxGeometry(0.29, 0.044, 0.165);
-  const body = setShadow(new THREE.Mesh(bodyGeo, mats.anodizedAluminum), true, true);
-  body.position.y = 0.026;
-  body.userData = { deviceId: device.id };
-  group.add(body);
-  disposables.push(bodyGeo);
-
-  // Bisel frontal de acero industrial
+  // Bandeja inferior y paredes perimetrales del chasis (cavidad interior real para la PCB)
+  const floorGeo = new THREE.BoxGeometry(0.29, 0.006, 0.165);
+  const sideWallGeo = new THREE.BoxGeometry(0.006, 0.036, 0.165);
+  const backWallGeo = new THREE.BoxGeometry(0.278, 0.036, 0.006);
   const faceGeo = new THREE.BoxGeometry(0.286, 0.040, 0.006);
-  const face = setShadow(new THREE.Mesh(faceGeo, mats.industrialSteel), true, true);
-  face.position.set(0, 0.026, 0.083);
-  face.userData = { deviceId: device.id };
-  group.add(face);
-  disposables.push(faceGeo);
+  disposables.push(floorGeo, sideWallGeo, backWallGeo, faceGeo);
+
+  const floorMesh = regMesh(setShadow(new THREE.Mesh(floorGeo, mats.anodizedAluminum), true, true), chassisId);
+  floorMesh.position.y = 0.007;
+  const leftWall = regMesh(setShadow(new THREE.Mesh(sideWallGeo, mats.anodizedAluminum), true, true), chassisId);
+  leftWall.position.set(-0.142, 0.026, 0);
+  const rightWall = regMesh(setShadow(new THREE.Mesh(sideWallGeo, mats.anodizedAluminum), true, true), chassisId);
+  rightWall.position.set(0.142, 0.026, 0);
+  const backWall = regMesh(setShadow(new THREE.Mesh(backWallGeo, mats.anodizedAluminum), true, true), chassisId);
+  backWall.position.set(0, 0.026, -0.0795);
+  const face = regMesh(setShadow(new THREE.Mesh(faceGeo, mats.industrialSteel), true, true), chassisId);
+  face.position.set(0, 0.026, 0.081);
+  chassisGroup.add(floorMesh, leftWall, rightWall, backWall, face);
 
   // Orejas de rack metálicas laterales + tornillos hexagonales
   const earGeo = new THREE.BoxGeometry(0.022, 0.042, 0.004);
   const boltGeo = new THREE.CylinderGeometry(0.0032, 0.0032, 0.003, 6);
   disposables.push(earGeo, boltGeo);
   for (const side of [-1, 1]) {
-    const ear = setShadow(new THREE.Mesh(earGeo, mats.brushedSteel), true, true);
+    const ear = regMesh(setShadow(new THREE.Mesh(earGeo, mats.brushedSteel), true, true), chassisId);
     ear.position.set(side * 0.155, 0.026, 0.079);
-    group.add(ear);
+    chassisGroup.add(ear);
     for (const by of [0.014, 0.038]) {
-      const bolt = new THREE.Mesh(boltGeo, mats.titanium);
+      const bolt = regMesh(new THREE.Mesh(boltGeo, mats.titanium), chassisId);
       bolt.rotation.x = Math.PI / 2;
       bolt.position.set(side * 0.157, by, 0.082);
-      group.add(bolt);
+      chassisGroup.add(bolt);
     }
-  }
-
-  // Ranuras superiores de ventilación
-  const ventGeo = new THREE.BoxGeometry(0.038, 0.002, 0.006);
-  disposables.push(ventGeo);
-  for (let i = 0; i < 6; i++) {
-    const vLeft = new THREE.Mesh(ventGeo, mats.darkCavity);
-    vLeft.position.set(-0.095, 0.0485, -0.045 + i * 0.016);
-    const vRight = new THREE.Mesh(ventGeo, mats.darkCavity);
-    vRight.position.set(0.095, 0.0485, -0.045 + i * 0.016);
-    group.add(vLeft, vRight);
   }
 
   // Placa identificativa serigrafiada en la izquierda del panel frontal
   const plateTex = makePlateTexture(THREE, 256, 72, device.label, 'GS-108M · 8P GbE');
   const plateGeo = new THREE.PlaneGeometry(0.078, 0.024);
   const plateMat = new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.45, metalness: 0.15 });
-  const plate = new THREE.Mesh(plateGeo, plateMat);
-  plate.position.set(-0.098, 0.028, 0.0865);
-  group.add(plate);
+  const plate = regMesh(new THREE.Mesh(plateGeo, plateMat), chassisId);
+  plate.position.set(-0.098, 0.028, 0.0846);
+  chassisGroup.add(plate);
   disposables.push(plateTex, plateGeo, plateMat);
 
   // LEDs de sistema (PWR y SYS)
@@ -266,24 +297,90 @@ export function buildSwitch3D(THREE, mats, device) {
   const pwrLedMat = mats.createLedMaterial(0x162226);
   const pwrLed = new THREE.Mesh(sysLedGeo, pwrLedMat);
   pwrLed.rotation.x = Math.PI / 2;
-  pwrLed.position.set(-0.046, 0.032, 0.086);
+  pwrLed.position.set(-0.046, 0.032, 0.0845);
   const sysLedMat = mats.createLedMaterial(0x162226);
   const sysLed = new THREE.Mesh(sysLedGeo, sysLedMat);
   sysLed.rotation.x = Math.PI / 2;
-  sysLed.position.set(-0.046, 0.020, 0.086);
-  group.add(pwrLed, sysLed);
+  sysLed.position.set(-0.046, 0.020, 0.0845);
+  chassisGroup.add(pwrLed, sysLed);
   disposables.push(pwrLedMat, sysLedMat);
 
-  // 8 puertos RJ45 ordenados en dos bloques de 4 con separación industrial
+  // 8 puertos RJ45 anclados al chasis (permanecen firmes aunque se levante la tapa)
   const startX = -0.022;
   const pitch = 0.021;
   device.portIds.forEach((pid, idx) => {
     const gap = idx >= 4 ? 0.009 : 0;
     const portAsm = buildRj45PortAssembly(THREE, mats, pid, `${device.label} · ETH${idx + 1}`);
     portAsm.group.position.set(startX + idx * pitch + gap, 0.022, 0.0845);
-    group.add(portAsm.group);
+    chassisGroup.add(portAsm.group);
     portAssemblies.set(pid, portAsm);
   });
+
+  // --- Sub-ensamblaje PCB interior (`sw1.pcb`, visible al separar la tapa) ---
+  const pcbBoardGeo = new THREE.BoxGeometry(0.268, 0.003, 0.146);
+  const asicGeo = new THREE.BoxGeometry(0.046, 0.012, 0.046);
+  const finGeo = new THREE.BoxGeometry(0.044, 0.005, 0.003);
+  const magGeo = new THREE.BoxGeometry(0.072, 0.009, 0.018);
+  const capGeo = new THREE.CylinderGeometry(0.005, 0.005, 0.014, 12);
+  const psuGeo = new THREE.BoxGeometry(0.068, 0.016, 0.056);
+  disposables.push(pcbBoardGeo, asicGeo, finGeo, magGeo, capGeo, psuGeo);
+
+  const pcbBoard = regMesh(new THREE.Mesh(pcbBoardGeo, mats.pcb), pcbId);
+  pcbBoard.position.set(0, 0.014, 0);
+  pcbGroup.add(pcbBoard);
+
+  // Disipador central del chip conmutador ASIC
+  const asicSink = regMesh(new THREE.Mesh(asicGeo, mats.brushedSteel), pcbId);
+  asicSink.position.set(0.022, 0.021, -0.005);
+  pcbGroup.add(asicSink);
+  for (let f = -2; f <= 2; f++) {
+    const fin = regMesh(new THREE.Mesh(finGeo, mats.titanium), pcbId);
+    fin.position.set(0.022, 0.029, -0.005 + f * 0.0085);
+    pcbGroup.add(fin);
+  }
+
+  // Transformadores magnéticos detrás de los bloques de 4 puertos RJ45
+  const mag1 = regMesh(new THREE.Mesh(magGeo, mats.technicalAbs), pcbId);
+  mag1.position.set(0.010, 0.020, 0.050);
+  const mag2 = regMesh(new THREE.Mesh(magGeo, mats.technicalAbs), pcbId);
+  mag2.position.set(0.095, 0.020, 0.050);
+  pcbGroup.add(mag1, mag2);
+
+  // Etapa de alimentación interna y capacitores en el lado izquierdo
+  const psuBlock = regMesh(new THREE.Mesh(psuGeo, mats.industrialSteel), pcbId);
+  psuBlock.position.set(-0.088, 0.023, -0.024);
+  pcbGroup.add(psuBlock);
+  for (let c = 0; c < 4; c++) {
+    const cap = regMesh(new THREE.Mesh(capGeo, mats.copper), pcbId);
+    cap.position.set(-0.095 + c * 0.016, 0.022, 0.026);
+    pcbGroup.add(cap);
+  }
+
+  // --- Sub-ensamblaje Tapa Superior desmontable (`sw1.cover`) ---
+  const coverPlateGeo = new THREE.BoxGeometry(0.292, 0.005, 0.166);
+  const coverLipGeo = new THREE.BoxGeometry(0.292, 0.008, 0.004);
+  const ventGeo = new THREE.BoxGeometry(0.038, 0.002, 0.006);
+  const coverScrewGeo = new THREE.CylinderGeometry(0.003, 0.003, 0.003, 6);
+  disposables.push(coverPlateGeo, coverLipGeo, ventGeo, coverScrewGeo);
+
+  const coverPlate = regMesh(setShadow(new THREE.Mesh(coverPlateGeo, mats.anodizedAluminum), true, true), coverId);
+  coverPlate.position.set(0, 0.0025, 0);
+  const coverLipBack = regMesh(new THREE.Mesh(coverLipGeo, mats.industrialSteel), coverId);
+  coverLipBack.position.set(0, -0.002, -0.082);
+  coverGroup.add(coverPlate, coverLipBack);
+
+  for (let i = 0; i < 6; i++) {
+    const vLeft = regMesh(new THREE.Mesh(ventGeo, mats.darkCavity), coverId);
+    vLeft.position.set(-0.095, 0.0056, -0.045 + i * 0.016);
+    const vRight = regMesh(new THREE.Mesh(ventGeo, mats.darkCavity), coverId);
+    vRight.position.set(0.095, 0.0056, -0.045 + i * 0.016);
+    coverGroup.add(vLeft, vRight);
+  }
+  for (const [sx, sz] of [[-0.135, -0.072], [0.135, -0.072], [-0.135, 0.072], [0.135, 0.072]]) {
+    const scr = regMesh(new THREE.Mesh(coverScrewGeo, mats.titanium), coverId);
+    scr.position.set(sx, 0.0058, sz);
+    coverGroup.add(scr);
+  }
 
   // Indicador sutil de selección del dispositivo
   const selSrcGeo = new THREE.BoxGeometry(0.296, 0.050, 0.171);
@@ -300,7 +397,22 @@ export function buildSwitch3D(THREE, mats, device) {
     id: device.id,
     group,
     portAssemblies,
+    coverHomeY: COVER_HOME_Y,
     setSelected(on) { selBox.visible = Boolean(on); },
+    applyWorkbenchVisuals({ selectedPartId = null, isolatedIds = null, coverFactor = 0, coverInstalled = true } = {}) {
+      const f = Math.max(0, Math.min(1, Number(coverFactor) || 0));
+      coverGroup.visible = Boolean(coverInstalled);
+      coverGroup.position.set(0, COVER_HOME_Y + f * 0.095, 0);
+
+      for (const entry of partMeshes) {
+        const keepFull = !isolatedIds || isolatedIds.has(entry.partId) || isolatedIds.has(device.id);
+        entry.mesh.material = keepFull ? entry.origMat : dimMat;
+      }
+      for (const [pid, asm] of portAssemblies) {
+        if (selectedPartId === pid) asm.setHighlight('selected');
+        else asm.setHighlight('none');
+      }
+    },
     syncVisual(netState, nowMs) {
       const dev = netState.devices.get(device.id);
       if (!dev) return;
@@ -337,38 +449,54 @@ export function buildSwitch3D(THREE, mats, device) {
 export function buildWorkstation3D(THREE, mats, device, side = 'left') {
   const group = new THREE.Group();
   group.name = `device-${device.id}`;
-  group.userData = { deviceId: device.id, kind: 'workstation' };
+  group.userData = { deviceId: device.id, partId: device.id, kind: 'workstation' };
   group.position.set(device.pos[0], device.pos[1], device.pos[2]);
 
   const disposables = [];
   const portAssemblies = new Map();
+  const partMeshes = [];
   const dirSign = side === 'left' ? 1 : -1; // +1 apunta hacia el centro del banco desde la izquierda
+
+  const dimMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.75,
+    metalness: 0.1,
+    transparent: true,
+    opacity: 0.14,
+    depthWrite: false,
+  });
+  disposables.push(dimMat);
+
+  const regMesh = (mesh) => {
+    mesh.userData = { ...(mesh.userData || {}), deviceId: device.id, partId: device.id };
+    partMeshes.push({ mesh, origMat: mesh.material });
+    return mesh;
+  };
 
   // Torre de ingeniería compacta (0.088 x 0.155 x 0.165 m)
   const towerX = -dirSign * 0.068;
   const towerGeo = new THREE.BoxGeometry(0.088, 0.155, 0.165);
-  const tower = setShadow(new THREE.Mesh(towerGeo, mats.anodizedAluminum), true, true);
+  const tower = regMesh(setShadow(new THREE.Mesh(towerGeo, mats.anodizedAluminum), true, true));
   tower.position.set(towerX, 0.079, -0.02);
-  tower.userData = { deviceId: device.id };
   group.add(tower);
   disposables.push(towerGeo);
 
   // Rejilla frontal de toma de aire en acero cepillado
   const grilleGeo = new THREE.BoxGeometry(0.072, 0.115, 0.005);
-  const grille = new THREE.Mesh(grilleGeo, mats.industrialSteel);
+  const grille = regMesh(new THREE.Mesh(grilleGeo, mats.industrialSteel));
   grille.position.set(towerX, 0.076, 0.063);
   group.add(grille);
   disposables.push(grilleGeo);
 
   // Panel lateral de vidrio técnico hacia el centro revelando PCB interior
   const pcbGeo = new THREE.PlaneGeometry(0.115, 0.105);
-  const pcb = new THREE.Mesh(pcbGeo, mats.pcb);
+  const pcb = regMesh(new THREE.Mesh(pcbGeo, mats.pcb));
   pcb.rotation.y = dirSign * (Math.PI / 2);
   pcb.position.set(towerX + dirSign * 0.041, 0.082, -0.025);
   group.add(pcb);
 
   const glassGeo = new THREE.BoxGeometry(0.004, 0.122, 0.128);
-  const glassPane = new THREE.Mesh(glassGeo, mats.glass);
+  const glassPane = regMesh(new THREE.Mesh(glassGeo, mats.glass));
   glassPane.position.set(towerX + dirSign * 0.0445, 0.082, -0.025);
   group.add(glassPane);
   disposables.push(pcbGeo, glassGeo);
@@ -384,7 +512,7 @@ export function buildWorkstation3D(THREE, mats, device, side = 'left') {
 
   // Módulo NIC frontal-inferior con puerto RJ45 accesible para cablear cómodamente
   const nicPlateGeo = new THREE.BoxGeometry(0.036, 0.028, 0.006);
-  const nicPlate = new THREE.Mesh(nicPlateGeo, mats.brushedSteel);
+  const nicPlate = regMesh(new THREE.Mesh(nicPlateGeo, mats.brushedSteel));
   nicPlate.position.set(towerX + dirSign * 0.016, 0.028, 0.0635);
   group.add(nicPlate);
   disposables.push(nicPlateGeo);
@@ -403,14 +531,13 @@ export function buildWorkstation3D(THREE, mats, device, side = 'left') {
   const bezelGeo = new THREE.BoxGeometry(0.146, 0.096, 0.010);
   disposables.push(standBaseGeo, standNeckGeo, bezelGeo);
 
-  const standBase = setShadow(new THREE.Mesh(standBaseGeo, mats.brushedSteel), true, true);
+  const standBase = regMesh(setShadow(new THREE.Mesh(standBaseGeo, mats.brushedSteel), true, true));
   standBase.position.set(monX, 0.003, monZ);
-  const standNeck = setShadow(new THREE.Mesh(standNeckGeo, mats.industrialSteel), true, true);
+  const standNeck = regMesh(setShadow(new THREE.Mesh(standNeckGeo, mats.industrialSteel), true, true));
   standNeck.position.set(monX, 0.036, monZ - 0.012);
-  const bezel = setShadow(new THREE.Mesh(bezelGeo, mats.technicalAbs), true, true);
+  const bezel = regMesh(setShadow(new THREE.Mesh(bezelGeo, mats.technicalAbs), true, true));
   bezel.position.set(monX, 0.088, monZ);
   bezel.rotation.y = -dirSign * 0.18;
-  bezel.userData = { deviceId: device.id };
   group.add(standBase, standNeck, bezel);
 
   // Pantalla dinámica CanvasTexture (solo se redibuja si cambia estado)
@@ -489,6 +616,14 @@ export function buildWorkstation3D(THREE, mats, device, side = 'left') {
     group,
     portAssemblies,
     setSelected(on) { selBox.visible = Boolean(on); },
+    applyWorkbenchVisuals({ selectedPartId = null, isolatedIds = null } = {}) {
+      const keepFull = !isolatedIds || isolatedIds.has(device.id) || isolatedIds.has(portId);
+      for (const entry of partMeshes) {
+        entry.mesh.material = keepFull ? entry.origMat : dimMat;
+      }
+      if (selectedPartId === portId) portAsm.setHighlight('selected');
+      else portAsm.setHighlight('none');
+    },
     syncVisual(netState, nowMs, pingNote = '') {
       const dev = netState.devices.get(device.id);
       if (!dev) return;

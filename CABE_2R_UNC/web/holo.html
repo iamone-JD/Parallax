@@ -264,6 +264,29 @@
       font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace;
     }
     body.light .net-input { background: #fff; color: #102a40; }
+    .wb-search { margin-bottom: 7px; }
+    .wb-tree {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 175px;
+      overflow-y: auto;
+      padding: 4px;
+      margin-bottom: 10px;
+      border: 1px solid rgba(143, 163, 181, 0.22);
+      border-radius: 10px;
+      background: rgba(11, 13, 16, 0.45);
+    }
+    body.light .wb-tree { background: rgba(16, 42, 64, 0.04); }
+    .wb-tree-item {
+      text-align: left;
+      padding: 5px 8px;
+      font: 600 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+      border-radius: 7px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     .ost-drawer {
       margin-top: 10px;
       border-top: 1px solid var(--border);
@@ -680,6 +703,8 @@
     </div>
 
     <div id="custom-lab-controls" hidden></div>
+    <button type="button" id="btn-workbench" class="xr-cta" aria-pressed="false" hidden>🧰 Modo Workbench: OFF</button>
+    <div id="workbench-panel" hidden></div>
 
     <details class="ost-drawer" id="ost-drawer">
       <summary><span>👓 Lentes OST &amp; Salón (A/B1/B2)</span><span>▾</span></summary>
@@ -778,6 +803,8 @@
     import { createMaterialLibrary } from './engine/materials.js';
     import { createAtomLab } from './labs/atom.js';
     import { createNetworkLab } from './labs/network.js';
+    import { WorkbenchSession } from './workbench/session.js';
+    import { createWorkbenchInspector } from './workbench/inspector.js';
     import { createIndustrialRobot2R } from './labs/robotics/robotModel.js';
     import {
       DEFAULT_JOINT_LIMITS,
@@ -1235,11 +1262,15 @@
       trailGeo.setDrawRange(0, 0);
     }
 
-    // --- Gestor modular de laboratorios (Brazo 2R | Átomo 3D | Red 3D) ---
+    // --- Gestor modular de laboratorios (Brazo 2R | Átomo 3D | Red 3D) + Parallax Workbench ---
     let activeLabId = 'arm';
     let activeCustomLab = null;
+    let workbenchEnabled = urlParams.get('view') === 'workbench';
+    let workbenchInspector = null;
     const armControlsEl = document.getElementById('arm-controls');
     const customControlsEl = document.getElementById('custom-lab-controls');
+    const btnWorkbench = document.getElementById('btn-workbench');
+    const wbPanelEl = document.getElementById('workbench-panel');
     const hintBottomEl = document.getElementById('hint-bottom');
     const labSwitcherBtns = document.querySelectorAll('.lab-switcher button[data-lab]');
     const metricLabels = [0, 1, 2, 3, 4, 5].map((i) => document.getElementById(`ml-${i}`));
@@ -1252,11 +1283,83 @@
       controls.update();
     }
 
+    const workbenchSession = new WorkbenchSession({
+      onRecoverCamera() {
+        if (activeCustomLab) setCameraPose(activeCustomLab.defaultCamera.pos, activeCustomLab.defaultCamera.target);
+        else setCameraPose([0.32, 0.56, 0.44], [0.16, 0.05, -0.10]);
+      },
+    });
+
+    function unmountWorkbenchUi(reason = 'unmount') {
+      if (workbenchInspector) {
+        workbenchInspector.dispose();
+        workbenchInspector = null;
+      }
+      if (activeCustomLab && typeof activeCustomLab.getWorkbenchAdapter === 'function') {
+        const adapter = activeCustomLab.getWorkbenchAdapter();
+        if (adapter && typeof adapter.bindSession === 'function') adapter.bindSession(null);
+      }
+      workbenchSession.detachAdapter(reason);
+      wbPanelEl.hidden = true;
+      wbPanelEl.replaceChildren();
+    }
+
+    function syncWorkbenchUiForActiveLab() {
+      const adapter = (activeCustomLab && typeof activeCustomLab.getWorkbenchAdapter === 'function')
+        ? activeCustomLab.getWorkbenchAdapter()
+        : null;
+      btnWorkbench.hidden = !adapter;
+      btnWorkbench.setAttribute('aria-pressed', String(Boolean(adapter && workbenchEnabled)));
+      btnWorkbench.textContent = (adapter && workbenchEnabled)
+        ? '🧰 Modo Workbench: ON (volver a vista clásica)'
+        : '🧰 Modo Workbench: OFF (inspección de piezas)';
+
+      if (!adapter || !workbenchEnabled) {
+        unmountWorkbenchUi('mode_off');
+        if (activeCustomLab) customControlsEl.hidden = false;
+        return;
+      }
+
+      customControlsEl.hidden = true;
+      wbPanelEl.hidden = false;
+      if (workbenchInspector) {
+        workbenchInspector.dispose();
+        workbenchInspector = null;
+      }
+      adapter.bindSession(workbenchSession);
+      workbenchSession.attachAdapter(activeLabId, adapter);
+      workbenchInspector = createWorkbenchInspector(wbPanelEl, workbenchSession, {
+        renderLabShortcuts: adapter.renderWorkbenchShortcuts,
+      });
+    }
+
+    btnWorkbench.onclick = () => {
+      workbenchEnabled = !workbenchEnabled;
+      syncWorkbenchUiForActiveLab();
+    };
+
+    function cancelActiveDragAndGestures(reason = 'cancel') {
+      if (isDragging) {
+        isDragging = false;
+        customLabPointerCaptured = false;
+        controls.enabled = true;
+        renderer.domElement.style.cursor = 'default';
+      }
+      if (activeCustomLab && typeof activeCustomLab.cancelActiveGesture === 'function') {
+        activeCustomLab.cancelActiveGesture(reason);
+      }
+      workbenchSession.cancelActiveGesture(reason);
+    }
+
+    window.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') cancelActiveDragAndGestures('escape');
+    });
+
     function switchLab(nextId) {
       if (!['arm', 'atom', 'network'].includes(nextId)) return;
+      cancelActiveDragAndGestures('lab_switch');
       stopTrajectory();
-      isDragging = false;
-      controls.enabled = true;
+      unmountWorkbenchUi('lab_switch');
 
       if (activeCustomLab) {
         workspaceRoot.remove(activeCustomLab.root);
@@ -1272,6 +1375,7 @@
         armControlsEl.hidden = false;
         customControlsEl.hidden = true;
         customControlsEl.replaceChildren();
+        btnWorkbench.hidden = true;
         ARM_METRIC_LABELS.forEach((lbl, i) => { metricLabels[i].textContent = lbl; });
         hintBottomEl.textContent = 'Arrastra el nodo naranja o activa Control por cámara: pellizca (pulgar + índice) para mover, haz ✌️ para invertir el codo.';
         setCameraPose([0.32, 0.56, 0.44], [0.16, 0.05, -0.10]);
@@ -1286,6 +1390,7 @@
         activeCustomLab.renderControls(customControlsEl);
         hintBottomEl.textContent = activeCustomLab.hintText;
         setCameraPose(activeCustomLab.defaultCamera.pos, activeCustomLab.defaultCamera.target);
+        syncWorkbenchUiForActiveLab();
       }
     }
 
@@ -1409,7 +1514,7 @@
       try { renderer.domElement.releasePointerCapture(ev.pointerId); } catch {}
     }
     renderer.domElement.addEventListener('pointerup', endDrag);
-    renderer.domElement.addEventListener('pointercancel', endDrag);
+    renderer.domElement.addEventListener('pointercancel', () => cancelActiveDragAndGestures('pointer_cancel'));
 
     // --- UI y telemetría ---
     const mX = document.getElementById('m-x');
@@ -1894,6 +1999,7 @@
       camCtx.clearRect(0, 0, w, h);
 
       if (!res.landmarks || res.landmarks.length === 0) {
+        if (camPinching) cancelActiveDragAndGestures('tracking_lost');
         camPinching = false;
         peaceFrames = 0;
         camBar.classList.remove('pinching');
@@ -2212,6 +2318,8 @@
 
     window.addEventListener('beforeunload', () => {
       stopCamControl();
+      unmountWorkbenchUi('unload');
+      workbenchSession.dispose();
       classroomClient.disconnect();
     });
 
