@@ -1,6 +1,6 @@
 # Stack Tecnológico · Parallax XR
 
-Documento de referencia del stack tecnológico actualmente implementado en **Parallax XR (v2.4 — Parallax Workbench Entrega 1)** — plataforma universitaria de experimentación científica en 3D, Realidad Aumentada (RA), Realidad Mediada (DR) y Lentes AR Ópticos (OST 45°).
+Documento de referencia del stack tecnológico actualmente implementado en **Parallax XR (v2.5 — Parallax Workbench Entregas 1–2)** — plataforma universitaria de experimentación científica en 3D, Realidad Aumentada (RA), Realidad Mediada (DR) y Lentes AR Ópticos (OST 45°).
 
 > **Principios de diseño del stack:** 100% código abierto, **sin bundlers ni frameworks pesados**, **cero APIs comerciales de pago**, operación **offline-first** en aulas universitarias y cumplimiento estricto de seguridad y privacidad (`0 innerHTML`, `0 eval`, CSP por página).
 
@@ -33,7 +33,7 @@ flowchart TB
 
     subgraph DEVOPS["Build, Pruebas y Despliegue"]
         PY["Python 3 (generar.py · empaquetar.py · construir.py)\nglTF 2.0 (.glb) + Respaldo_3D.html + ZIP"]
-        TEST["Node.js 22+ + Python 3\n27 pruebas automatizadas (verificar.mjs + test_station.py)"]
+        TEST["Node.js 22+ + Python 3\n32 pruebas automatizadas (verificar.mjs + test_station.py)"]
         CI["GitHub Actions (mínimo privilegio)\nGitHub Pages HTTPS + _headers OWASP"]
     end
 
@@ -74,8 +74,8 @@ flowchart TB
 
 | Laboratorio | Módulos | Fundamento técnico / científico |
 |---|---|---|
-| **Parallax Workbench (Entrega 1)** | `web/workbench/{assembly,input,session,inspector}.js` | Capa modular de inspección y montaje (`?lab=network&view=workbench`): árbol jerárquico con búsqueda y aislamiento no destructivo, separación visual desde `home` sin cortar simulación, validación de requisitos (`power_off`), arrastre indivisible cancelable (`Escape`/cambio de lab) e historial `undo`/`redo` enlazado al motor L1–L3. |
-| **🦾 Robotics Lab Industrial PBR** | `web/shared/kinematics.js`, `web/labs/robotics/{kinematicsAdv,robotModel}.js` | Cinemática directa e inversa general ($L_1, L_2 \in [10, 30]\text{ cm}$), límites articulares, controlador temporal suave en velocidad/aceleración, **Jacobiano analítico 2×2** ($\det(J)$, manipulabilidad $w = |\sin\theta_2|$, $\mathbf{v}=J\dot{\mathbf{q}}$), colisiones segmento-círculo y **Pick & Place** (sin datos inventados de torque). |
+| **Parallax Workbench (Entregas 1–2)** | `web/workbench/{assembly,input,session,inspector}.js`, `web/labs/robotics/workbenchAdapter.js` | Capa modular de inspección y montaje para los 3 laboratorios (`?lab=arm\|atom\|network&view=workbench`): árbol jerárquico con búsqueda y aislamiento no destructivo, separación visual continua en sitio desde `home` (`0` deriva en pivotes y sin cortar simulación), validación de requisitos (`power_off`, `gripper_empty`), bloqueo crítico de movimiento, arrastre indivisible cancelable (`Escape`/cambio de lab) e historial `undo`/`redo` enlazado al motor científico de cada laboratorio. |
+| **🦾 Robotics Lab Industrial PBR** | `web/shared/kinematics.js`, `web/labs/robotics/{kinematicsAdv,robotModel,workbenchAdapter}.js` | Cinemática directa e inversa general ($L_1, L_2 \in [10, 30]\text{ cm}$), límites articulares, controlador temporal suave en velocidad/aceleración, **Jacobiano analítico 2×2** ($\det(J)$, manipulabilidad $w = |\sin\theta_2|$, $\mathbf{v}=J\dot{\mathbf{q}}$), colisiones segmento-círculo, **Pick & Place** e inspección/desmontaje Workbench sobre hijos de representación sin deriva (sin datos inventados de torque). |
 | **🔌 Network Lab Físico PBR** | `web/labs/network.js`, `web/labs/networking/{networkState,devices,cables}.js` | Simulador educativo aislado en memoria **L1–L3** (IPv4, máscaras, ARP, aprendizaje MAC en switch, VLAN, ICMP Ping, fallos reales `LINK_DOWN`/`PORT_OCCUPIED`/`VLAN_MISMATCH`/`IP_CONFLICT`/`SUBNET_MISMATCH`), **Packet Journey** paso a paso, cables Cat6a con snap magnético + vistas complementarias **Dijkstra** y **Red Neuronal 3D** (`3→4→4→2`). |
 | **⚛️ Atomic Lab Inmersivo** | `web/labs/atom.js`, `web/labs/atomic/{atomicModel,spectroscopy,nucleus,electronDensity}.js` | 9 elementos con datos **IUPAC 2021 / NIST ASD**, configuración Aufbau, diferenciación explícita ionización ($e^-$) / isótopos ($N$) / constructor ($Z$), funciones de onda reales $\psi_{n,\ell,m}$ (`1s`..`3d`), muestreo $|\psi|^2$, espectroscopía analítica ($\Delta E = h\nu$, $\lambda = hc/|\Delta E|$) para `1 e⁻` y líneas tabuladas **NIST ASD** para multielectrónicos, núcleo `InstancedMesh` y **Atomic Disassembly**. |
 
@@ -112,9 +112,9 @@ flowchart TB
 | Capa | Herramienta / Runtime | Qué hace |
 |---|---|---|
 | **Generación 3D offline** | **Python 3** stdlib (`CABE_2R_UNC/generar.py`) | Genera binarios **glTF 2.0 (`.glb`)** (`A.glb`, `B.glb`, `C.glb`, `AB.glb`) con validación de cabeceras, alineación, normales y dimensiones. |
-| **Empaquetado offline** | **Python 3** stdlib (`empaquetar.py`, `construir.py`) | Inyecta `view.js` y los 4 `.glb` en base64 para producir `Respaldo_3D.html` (100% autónomo) y construye `CABE_2R_UNC.zip` (47 archivos, con filtro anti-symlink y exclusión de secretos). |
-| **Suite de pruebas** | **Node.js 22+** (`tests/verificar.mjs`) + **Python 3.12+** (`tests/test_station.py` `unittest`) | **30 pruebas automatizadas**: sintaxis JS y módulo `holo.html`, FK/IK, Jacobiano/colisiones/Pick&Place, GLB dinámico, CSV + CWE-1236, QR ISO 18004, DLT/HSV, seguridad XSS/CSP/OWASP, perfiles PBR, simulador L1–L3, modelo atómico + ondas `1s..3d`, **0 fugas GPU (`geo=0, mat=0, tex=0`) en los 3 laboratorios + Workbench**, óptica OST, loopback HTTP+UDP (`unittest discover`) y Entrega 1 de Parallax Workbench. |
-| **CI / CD y Hosting** | **GitHub Actions** (`.github/workflows/ci-pages.yml`) + **GitHub Pages** | Ejecuta build + 30 pruebas en `main`, `dev` y `feat/**` con privilegios mínimos (`permissions: {}`, `persist-credentials: false`) y despliega `CABE_2R_UNC/web/` en HTTPS (`https://iamone-jd.github.io/Parallax/`). Incluye `web/_headers` listo para Cloudflare Pages. |
+| **Empaquetado offline** | **Python 3** stdlib (`empaquetar.py`, `construir.py`) | Inyecta `view.js` y los 4 `.glb` en base64 para producir `Respaldo_3D.html` (100% autónomo) y construye `CABE_2R_UNC.zip` (48 archivos, con filtro anti-symlink y exclusión de secretos). |
+| **Suite de pruebas** | **Node.js 22+** (`tests/verificar.mjs`) + **Python 3.12+** (`tests/test_station.py` `unittest`) | **32 pruebas automatizadas**: sintaxis JS y módulo `holo.html`, FK/IK, Jacobiano/colisiones/Pick&Place, GLB dinámico, CSV + CWE-1236, QR ISO 18004, DLT/HSV, seguridad XSS/CSP/OWASP, perfiles PBR, simulador L1–L3, modelo atómico + ondas `1s..3d`, **0 fugas GPU (`geo=0, mat=0, tex=0`) en los 3 laboratorios + Workbench**, óptica OST, loopback HTTP+UDP (`unittest discover`) y Entregas 1–2 de Parallax Workbench. |
+| **CI / CD y Hosting** | **GitHub Actions** (`.github/workflows/ci-pages.yml`) + **GitHub Pages** | Ejecuta build + 32 pruebas en `main`, `dev` y `feat/**` con privilegios mínimos (`permissions: {}`, `persist-credentials: false`) y despliega `CABE_2R_UNC/web/` en HTTPS (`https://iamone-jd.github.io/Parallax/`). Incluye `web/_headers` listo para Cloudflare Pages. |
 
 ---
 

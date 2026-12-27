@@ -16,36 +16,54 @@ const CM = 0.01;
 
 export const ROBOT_PART_SPECS = {
   base: {
-    id: 'base',
+    id: 'robot.base',
     title: 'Base Pedestal & Servo J1',
     desc: 'Brida de acero cepillado con 6 pernos hexagonales, carcasa de actuador y dial de encoder óptico.',
   },
   joint1: {
-    id: 'joint1',
+    id: 'robot.joint1',
     title: 'Articulación Rotacional J1 (θ₁)',
     desc: 'Eje vertical en el origen (0,0) con rodamiento axial, pista de cobre y límites configurables.',
   },
+  j1_cover: {
+    id: 'robot.j1_cover',
+    title: 'Carcasa Encoder J1',
+    desc: 'Tapa graduada desmontable del encoder óptico θ₁ (pausa trayectorias antes de desmontar).',
+  },
   link1: {
-    id: 'link1',
+    id: 'robot.link1',
     title: 'Eslabón Mecanizado L₁',
     desc: 'Viga CNC de aluminio anodizado con nervadura lateral, bridas de acero y canalización de cable.',
   },
   joint2: {
-    id: 'joint2',
+    id: 'robot.joint2',
     title: 'Articulación de Codo J2 (θ₂)',
     desc: 'Reductor armónico compacto con rodamiento y encoder de posición relativa θ₂.',
   },
+  j2_cover: {
+    id: 'robot.j2_cover',
+    title: 'Carcasa Encoder J2',
+    desc: 'Tapa graduada desmontable del encoder óptico θ₂ (no altera la cinemática ni los pivotes).',
+  },
   link2: {
-    id: 'link2',
+    id: 'robot.link2',
     title: 'Eslabón Distal L₂',
     desc: 'Brazo mecanizado de baja inercia con refuerzo superior y acoplamiento de muñeca.',
   },
   gripper: {
-    id: 'gripper',
+    id: 'robot.gripper',
     title: 'Efector Final (Pinza / Punta)',
     desc: 'Actuador paralelo de 2 dedos con almohadillas de goma o punta trazadora CNC de precisión.',
   },
 };
+ROBOT_PART_SPECS['robot.base'] = ROBOT_PART_SPECS.base;
+ROBOT_PART_SPECS['robot.joint1'] = ROBOT_PART_SPECS.joint1;
+ROBOT_PART_SPECS['robot.j1_cover'] = ROBOT_PART_SPECS.j1_cover;
+ROBOT_PART_SPECS['robot.link1'] = ROBOT_PART_SPECS.link1;
+ROBOT_PART_SPECS['robot.joint2'] = ROBOT_PART_SPECS.joint2;
+ROBOT_PART_SPECS['robot.j2_cover'] = ROBOT_PART_SPECS.j2_cover;
+ROBOT_PART_SPECS['robot.link2'] = ROBOT_PART_SPECS.link2;
+ROBOT_PART_SPECS['robot.gripper'] = ROBOT_PART_SPECS.gripper;
 
 function makeShadow(mesh, cast = true, receive = true) {
   mesh.castShadow = cast;
@@ -170,6 +188,23 @@ export function createIndustrialRobot2R(THREE, engineCtx = {}) {
   const dialMat1 = reg(new THREE.MeshStandardMaterial({ map: dialTex1, roughness: 0.42, metalness: 0.25 }));
   const dialMat2 = reg(new THREE.MeshStandardMaterial({ map: dialTex2, roughness: 0.42, metalness: 0.25 }));
 
+  // Material local de atenuación para aislamiento no destructivo del Workbench (nunca muta materialLib)
+  const dimMat = reg(new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.75,
+    metalness: 0.12,
+    transparent: true,
+    opacity: 0.14,
+    depthWrite: false,
+  }));
+
+  const trackedMeshes = []; // { mesh, partId, getOrigMat }
+  const trackMesh = (mesh, partId, getOrigMat) => {
+    tagPart(mesh, partId);
+    trackedMeshes.push({ mesh, partId, getOrigMat });
+    return mesh;
+  };
+
   // =========================================================================
   // 1. BASE PEDESTAL INDUSTRIAL EN EL ORIGEN (0, 0)
   // =========================================================================
@@ -177,7 +212,7 @@ export function createIndustrialRobot2R(THREE, engineCtx = {}) {
   root.add(baseGroup);
 
   const flangeGeo = reg(new THREE.CylinderGeometry(0.050, 0.054, 0.010, 32));
-  const flange = tagPart(makeShadow(new THREE.Mesh(flangeGeo, mats.brushedSteel)), 'base');
+  const flange = trackMesh(makeShadow(new THREE.Mesh(flangeGeo, mats.brushedSteel)), 'robot.base', () => mats.brushedSteel);
   flange.position.y = 0.017;
   baseGroup.add(flange);
 
@@ -185,14 +220,14 @@ export function createIndustrialRobot2R(THREE, engineCtx = {}) {
   const baseBolts = [];
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
-    const bolt = tagPart(new THREE.Mesh(boltGeo, mats.titanium), 'base');
+    const bolt = trackMesh(new THREE.Mesh(boltGeo, mats.titanium), 'robot.base', () => mats.titanium);
     bolt.position.set(Math.cos(a) * 0.043, 0.023, Math.sin(a) * 0.043);
     baseGroup.add(bolt);
     baseBolts.push(bolt);
   }
 
   const motorDrumGeo = reg(new THREE.CylinderGeometry(0.036, 0.040, 0.026, 28));
-  const motorDrum = tagPart(makeShadow(new THREE.Mesh(motorDrumGeo, mats.anodizedAluminum)), 'base');
+  const motorDrum = trackMesh(makeShadow(new THREE.Mesh(motorDrumGeo, mats.anodizedAluminum)), 'robot.base', () => mats.anodizedAluminum);
   motorDrum.position.y = 0.035;
   baseGroup.add(motorDrum);
 
@@ -205,19 +240,22 @@ export function createIndustrialRobot2R(THREE, engineCtx = {}) {
 
   // Eje central de acero (visible claramente al abrir la vista explosionada)
   const shaftGeo = reg(new THREE.CylinderGeometry(0.009, 0.009, 0.068, 20));
-  const mainShaft = tagPart(makeShadow(new THREE.Mesh(shaftGeo, mats.brushedSteel)), 'joint1');
+  const mainShaft = trackMesh(makeShadow(new THREE.Mesh(shaftGeo, mats.brushedSteel)), 'robot.joint1', () => mats.brushedSteel);
   mainShaft.position.y = 0.052;
   baseGroup.add(mainShaft);
 
-  // Rodamiento de hombro (se separa en vista explosionada)
+  // Rodamiento de hombro (se separa en vista explosionada sobre su eje local)
   const bearingGeo = reg(new THREE.TorusGeometry(0.024, 0.0042, 12, 28));
-  const j1Bearing = tagPart(new THREE.Mesh(bearingGeo, mats.copper), 'joint1');
+  const j1Bearing = trackMesh(new THREE.Mesh(bearingGeo, mats.copper), 'robot.joint1', () => mats.copper);
   j1Bearing.rotation.x = Math.PI / 2;
   j1Bearing.position.y = 0.050;
   baseGroup.add(j1Bearing);
 
   // =========================================================================
   // 2. BRAZO SÓLIDO INDUSTRIAL (J1 -> L1 -> J2 -> L2 -> EFECTOR FINAL)
+  //    Los pivotes matemáticos (link1Pivot, elbowPivot, tipGroup) JAMÁS cambian
+  //    su pose durante la inspección visual: todo desplazamiento se aplica a
+  //    hijos de representación (*VisualGroup) calculados desde `home`.
   // =========================================================================
   const solidRoot = new THREE.Group();
   root.add(solidRoot);
@@ -226,96 +264,125 @@ export function createIndustrialRobot2R(THREE, engineCtx = {}) {
   link1Pivot.position.set(0, 0.062, 0);
   solidRoot.add(link1Pivot);
 
-  // Carcasa rotacional de articulación J1 + tapa encoder graduada
+  // Hijo visual de articulación J1 + tapa encoder desmontable (`robot.j1_cover`)
+  const j1VisualGroup = new THREE.Group();
+  j1VisualGroup.name = 'robot.joint1.visual';
+  link1Pivot.add(j1VisualGroup);
+
   const j1HousingGeo = reg(new THREE.CylinderGeometry(0.027, 0.028, 0.030, 28));
-  const j1Housing = tagPart(makeShadow(new THREE.Mesh(j1HousingGeo, mats.industrialSteel)), 'joint1');
-  link1Pivot.add(j1Housing);
+  const j1Housing = trackMesh(makeShadow(new THREE.Mesh(j1HousingGeo, mats.industrialSteel)), 'robot.joint1', () => mats.industrialSteel);
+  j1VisualGroup.add(j1Housing);
+
+  const j1CoverGroup = new THREE.Group();
+  j1CoverGroup.name = 'robot.j1_cover';
+  j1CoverGroup.position.set(0, 0.0165, 0);
+  j1VisualGroup.add(j1CoverGroup);
 
   const dialGeo = reg(new THREE.CylinderGeometry(0.021, 0.021, 0.003, 28));
-  const j1Dial = tagPart(new THREE.Mesh(dialGeo, dialMat1), 'joint1');
-  j1Dial.position.y = 0.0165;
-  link1Pivot.add(j1Dial);
+  const j1Dial = trackMesh(new THREE.Mesh(dialGeo, dialMat1), 'robot.j1_cover', () => dialMat1);
+  j1CoverGroup.add(j1Dial);
 
-  // Viga CNC del Eslabón 1 (escalada dinámicamente según L1)
+  // Hijo visual del Eslabón 1 (desplazable en inspección sin mover elbowPivot)
+  const l1VisualGroup = new THREE.Group();
+  l1VisualGroup.name = 'robot.link1.visual';
+  link1Pivot.add(l1VisualGroup);
+
   const link1BeamGroup = new THREE.Group();
-  link1Pivot.add(link1BeamGroup);
+  l1VisualGroup.add(link1BeamGroup);
 
   const beamCoreGeo = reg(new THREE.BoxGeometry(1, 0.018, 0.024));
   const beamFlangeGeo = reg(new THREE.BoxGeometry(1, 0.004, 0.030));
   const beamStripeGeo = reg(new THREE.BoxGeometry(1, 0.006, 0.026));
   const conduitGeo = reg(new THREE.CylinderGeometry(0.0036, 0.0036, 1, 10));
 
-  const l1Core = tagPart(makeShadow(new THREE.Mesh(beamCoreGeo, mats.anodizedAluminum)), 'link1');
-  const l1Top = tagPart(makeShadow(new THREE.Mesh(beamFlangeGeo, mats.brushedSteel)), 'link1');
+  const l1Core = trackMesh(makeShadow(new THREE.Mesh(beamCoreGeo, mats.anodizedAluminum)), 'robot.link1', () => mats.anodizedAluminum);
+  const l1Top = trackMesh(makeShadow(new THREE.Mesh(beamFlangeGeo, mats.brushedSteel)), 'robot.link1', () => mats.brushedSteel);
   l1Top.position.y = 0.011;
-  const l1Bot = tagPart(makeShadow(new THREE.Mesh(beamFlangeGeo, mats.industrialSteel)), 'link1');
+  const l1Bot = trackMesh(makeShadow(new THREE.Mesh(beamFlangeGeo, mats.industrialSteel)), 'robot.link1', () => mats.industrialSteel);
   l1Bot.position.y = -0.011;
-  const l1Stripe = tagPart(new THREE.Mesh(beamStripeGeo, accentL1Mat), 'link1');
-  const l1Conduit = tagPart(new THREE.Mesh(conduitGeo, mats.rubber), 'link1');
+  const l1Stripe = trackMesh(new THREE.Mesh(beamStripeGeo, accentL1Mat), 'robot.link1', () => accentL1Mat);
+  const l1Conduit = trackMesh(new THREE.Mesh(conduitGeo, mats.rubber), 'robot.link1', () => mats.rubber);
   l1Conduit.rotation.z = Math.PI / 2;
   l1Conduit.position.set(0, 0.016, -0.011);
   link1BeamGroup.add(l1Core, l1Top, l1Bot, l1Stripe, l1Conduit);
 
-  // Pivote del Codo J2 (siempre en x = L1 * CM)
+  // Pivote matemático del Codo J2 (SIEMPRE fijo en x = L1 * CM, y = 0.034, z = 0)
   const elbowPivot = new THREE.Group();
   elbowPivot.position.set(20 * CM, 0.034, 0);
   link1Pivot.add(elbowPivot);
 
-  const j2ShaftGeo = reg(new THREE.CylinderGeometry(0.0075, 0.0075, 0.044, 18));
-  const j2Shaft = tagPart(makeShadow(new THREE.Mesh(j2ShaftGeo, mats.brushedSteel)), 'joint2');
-  j2Shaft.position.y = -0.014;
-  elbowPivot.add(j2Shaft);
+  const j2VisualGroup = new THREE.Group();
+  j2VisualGroup.name = 'robot.joint2.visual';
+  elbowPivot.add(j2VisualGroup);
 
-  const j2Bearing = tagPart(new THREE.Mesh(bearingGeo, mats.copper), 'joint2');
+  const j2ShaftGeo = reg(new THREE.CylinderGeometry(0.0075, 0.0075, 0.044, 18));
+  const j2Shaft = trackMesh(makeShadow(new THREE.Mesh(j2ShaftGeo, mats.brushedSteel)), 'robot.joint2', () => mats.brushedSteel);
+  j2Shaft.position.y = -0.014;
+  j2VisualGroup.add(j2Shaft);
+
+  const j2Bearing = trackMesh(new THREE.Mesh(bearingGeo, mats.copper), 'robot.joint2', () => mats.copper);
   j2Bearing.rotation.x = Math.PI / 2;
   j2Bearing.scale.setScalar(0.84);
   j2Bearing.position.y = -0.014;
-  elbowPivot.add(j2Bearing);
+  j2VisualGroup.add(j2Bearing);
 
   const j2HousingGeo = reg(new THREE.CylinderGeometry(0.023, 0.024, 0.028, 28));
-  const j2Housing = tagPart(makeShadow(new THREE.Mesh(j2HousingGeo, mats.anodizedAluminum)), 'joint2');
-  elbowPivot.add(j2Housing);
+  const j2Housing = trackMesh(makeShadow(new THREE.Mesh(j2HousingGeo, mats.anodizedAluminum)), 'robot.joint2', () => mats.anodizedAluminum);
+  j2VisualGroup.add(j2Housing);
 
-  const j2Dial = tagPart(new THREE.Mesh(dialGeo, dialMat2), 'joint2');
+  const j2CoverGroup = new THREE.Group();
+  j2CoverGroup.name = 'robot.j2_cover';
+  j2CoverGroup.position.set(0, 0.0155, 0);
+  j2VisualGroup.add(j2CoverGroup);
+
+  const j2Dial = trackMesh(new THREE.Mesh(dialGeo, dialMat2), 'robot.j2_cover', () => dialMat2);
   j2Dial.scale.setScalar(0.84);
-  j2Dial.position.y = 0.0155;
-  elbowPivot.add(j2Dial);
+  j2CoverGroup.add(j2Dial);
 
-  // Viga CNC del Eslabón 2 (escalada dinámicamente según L2)
+  // Hijo visual del Eslabón 2 (desplazable en inspección sin mover tipGroup)
+  const l2VisualGroup = new THREE.Group();
+  l2VisualGroup.name = 'robot.link2.visual';
+  elbowPivot.add(l2VisualGroup);
+
   const link2BeamGroup = new THREE.Group();
-  elbowPivot.add(link2BeamGroup);
+  l2VisualGroup.add(link2BeamGroup);
 
-  const l2Core = tagPart(makeShadow(new THREE.Mesh(beamCoreGeo, mats.industrialSteel)), 'link2');
-  const l2Top = tagPart(makeShadow(new THREE.Mesh(beamFlangeGeo, mats.brushedSteel)), 'link2');
+  const l2Core = trackMesh(makeShadow(new THREE.Mesh(beamCoreGeo, mats.industrialSteel)), 'robot.link2', () => mats.industrialSteel);
+  const l2Top = trackMesh(makeShadow(new THREE.Mesh(beamFlangeGeo, mats.brushedSteel)), 'robot.link2', () => mats.brushedSteel);
   l2Top.position.y = 0.010;
-  const l2Stripe = tagPart(new THREE.Mesh(beamStripeGeo, accentL2Mat), 'link2');
-  const l2Conduit = tagPart(new THREE.Mesh(conduitGeo, mats.rubber), 'link2');
+  const l2Stripe = trackMesh(new THREE.Mesh(beamStripeGeo, accentL2Mat), 'robot.link2', () => accentL2Mat);
+  const l2Conduit = trackMesh(new THREE.Mesh(conduitGeo, mats.rubber), 'robot.link2', () => mats.rubber);
   l2Conduit.rotation.z = Math.PI / 2;
   l2Conduit.position.set(0, 0.015, 0.010);
   link2BeamGroup.add(l2Core, l2Top, l2Stripe, l2Conduit);
 
   // =========================================================================
   // 3. EFECTOR FINAL CONFIGURABLE (PINZA PARALELA 2 DEDOS / PUNTA CNC)
+  //    Marco matemático tipGroup SIEMPRE en x = L2 * CM, y = 0, z = 0
   // =========================================================================
   const tipGroup = new THREE.Group();
   tipGroup.position.set(20 * CM, 0, 0);
   elbowPivot.add(tipGroup);
 
+  const gripperVisualGroup = new THREE.Group();
+  gripperVisualGroup.name = 'robot.gripper.visual';
+  tipGroup.add(gripperVisualGroup);
+
   const wristCollarGeo = reg(new THREE.CylinderGeometry(0.015, 0.016, 0.024, 24));
-  const wristCollar = tagPart(makeShadow(new THREE.Mesh(wristCollarGeo, mats.brushedSteel)), 'gripper');
-  tipGroup.add(wristCollar);
+  const wristCollar = trackMesh(makeShadow(new THREE.Mesh(wristCollarGeo, mats.brushedSteel)), 'robot.gripper', () => mats.brushedSteel);
+  gripperVisualGroup.add(wristCollar);
 
   // Sub-ensamblaje Pinza Paralela Industrial
   const gripperGroup = new THREE.Group();
   gripperGroup.position.y = -0.026;
-  tipGroup.add(gripperGroup);
+  gripperVisualGroup.add(gripperGroup);
 
   const gripBodyGeo = reg(new THREE.BoxGeometry(0.022, 0.016, 0.038));
-  const gripBody = tagPart(makeShadow(new THREE.Mesh(gripBodyGeo, mats.anodizedAluminum)), 'gripper');
+  const gripBody = trackMesh(makeShadow(new THREE.Mesh(gripBodyGeo, mats.anodizedAluminum)), 'robot.gripper', () => mats.anodizedAluminum);
   gripperGroup.add(gripBody);
 
   const railGeo = reg(new THREE.CylinderGeometry(0.0024, 0.0024, 0.036, 10));
-  const gripRail = tagPart(new THREE.Mesh(railGeo, mats.brushedSteel), 'gripper');
+  const gripRail = trackMesh(new THREE.Mesh(railGeo, mats.brushedSteel), 'robot.gripper', () => mats.brushedSteel);
   gripRail.rotation.x = Math.PI / 2;
   gripRail.position.y = -0.008;
   gripperGroup.add(gripRail);
@@ -324,16 +391,16 @@ export function createIndustrialRobot2R(THREE, engineCtx = {}) {
   const padGeo = reg(new THREE.BoxGeometry(0.011, 0.020, 0.0025));
 
   const jawLeft = new THREE.Group();
-  const jawLeftMetal = tagPart(makeShadow(new THREE.Mesh(jawGeo, mats.titanium)), 'gripper');
+  const jawLeftMetal = trackMesh(makeShadow(new THREE.Mesh(jawGeo, mats.titanium)), 'robot.gripper', () => mats.titanium);
   jawLeftMetal.position.y = -0.022;
-  const jawLeftPad = tagPart(new THREE.Mesh(padGeo, mats.rubber), 'gripper');
+  const jawLeftPad = trackMesh(new THREE.Mesh(padGeo, mats.rubber), 'robot.gripper', () => mats.rubber);
   jawLeftPad.position.set(0, -0.029, 0.0032);
   jawLeft.add(jawLeftMetal, jawLeftPad);
 
   const jawRight = new THREE.Group();
-  const jawRightMetal = tagPart(makeShadow(new THREE.Mesh(jawGeo, mats.titanium)), 'gripper');
+  const jawRightMetal = trackMesh(makeShadow(new THREE.Mesh(jawGeo, mats.titanium)), 'robot.gripper', () => mats.titanium);
   jawRightMetal.position.y = -0.022;
-  const jawRightPad = tagPart(new THREE.Mesh(padGeo, mats.rubber), 'gripper');
+  const jawRightPad = trackMesh(new THREE.Mesh(padGeo, mats.rubber), 'robot.gripper', () => mats.rubber);
   jawRightPad.position.set(0, -0.029, -0.0032);
   jawRight.add(jawRightMetal, jawRightPad);
 
@@ -342,13 +409,13 @@ export function createIndustrialRobot2R(THREE, engineCtx = {}) {
   // Sub-ensamblaje Punta Trazadora CNC (alternativa configurable)
   const stylusGroup = new THREE.Group();
   stylusGroup.visible = false;
-  tipGroup.add(stylusGroup);
+  gripperVisualGroup.add(stylusGroup);
 
   const colletGeo = reg(new THREE.CylinderGeometry(0.009, 0.006, 0.024, 18));
-  const collet = tagPart(makeShadow(new THREE.Mesh(colletGeo, mats.copper)), 'gripper');
+  const collet = trackMesh(makeShadow(new THREE.Mesh(colletGeo, mats.copper)), 'robot.gripper', () => mats.copper);
   collet.position.y = -0.022;
   const stylusPinGeo = reg(new THREE.CylinderGeometry(0.0035, 0.0014, 0.056, 16));
-  const stylusPin = tagPart(new THREE.Mesh(stylusPinGeo, accentL2Mat), 'gripper');
+  const stylusPin = trackMesh(new THREE.Mesh(stylusPinGeo, accentL2Mat), 'robot.gripper', () => accentL2Mat);
   stylusPin.position.y = -0.054;
   stylusGroup.add(collet, stylusPin);
 
@@ -450,6 +517,53 @@ export function createIndustrialRobot2R(THREE, engineCtx = {}) {
   let targetGripperClosed = 0;
   let curExplode = 0;
   let targetExplode = 0;
+  let wbVisualState = {
+    isolatedIds: null,
+    inspectionFactors: {},
+    installedMap: {},
+  };
+
+  function applyWorkbenchVisuals(next = {}) {
+    wbVisualState = {
+      isolatedIds: next.isolatedIds || null,
+      inspectionFactors: next.inspectionFactors ? { ...next.inspectionFactors } : {},
+      installedMap: next.installedMap ? { ...next.installedMap } : {},
+    };
+    const inst = wbVisualState.installedMap;
+    j1CoverGroup.visible = inst['robot.j1_cover'] !== false;
+    j2CoverGroup.visible = inst['robot.j2_cover'] !== false;
+    gripperVisualGroup.visible = inst['robot.gripper'] !== false;
+
+    const iso = wbVisualState.isolatedIds;
+    for (const entry of trackedMeshes) {
+      const keepFull = !iso || iso.has(entry.partId);
+      entry.mesh.material = keepFull ? entry.getOrigMat() : dimMat;
+    }
+    syncRepresentationOffsets();
+  }
+
+  function syncRepresentationOffsets() {
+    const f = wbVisualState.inspectionFactors || {};
+    const fJ1 = Math.max(curExplode, Number(f['robot.joint1']) || 0);
+    const fJ1Cov = Math.max(curExplode, Number(f['robot.j1_cover']) || 0);
+    const fL1 = Math.max(curExplode, Number(f['robot.link1']) || 0);
+    const fJ2 = Math.max(curExplode, Number(f['robot.joint2']) || 0);
+    const fJ2Cov = Math.max(curExplode, Number(f['robot.j2_cover']) || 0);
+    const fL2 = Math.max(curExplode, Number(f['robot.link2']) || 0);
+    const fGrip = Math.max(curExplode, Number(f['robot.gripper']) || 0);
+
+    // Todos los desplazamientos se calculan SIEMPRE desde su pose `home` en hijos visuales;
+    // link1Pivot, elbowPivot y tipGroup conservan sus coordenadas matemáticas exactas (0 deriva).
+    j1Bearing.position.y = 0.050 + fJ1 * 0.022;
+    j1VisualGroup.position.y = fJ1 * 0.042;
+    j1CoverGroup.position.y = 0.0165 + fJ1Cov * 0.042;
+    l1VisualGroup.position.y = fL1 * 0.055;
+    j2VisualGroup.position.y = fJ2 * 0.048;
+    j2Bearing.position.y = -0.014 - fJ2 * 0.012;
+    j2CoverGroup.position.y = 0.0155 + fJ2Cov * 0.042;
+    l2VisualGroup.position.y = fL2 * 0.052;
+    gripperVisualGroup.position.y = -fGrip * 0.044;
+  }
 
   function applyLengths(l1Cm, l2Cm) {
     const l1 = l1Cm * CM;
@@ -480,31 +594,8 @@ export function createIndustrialRobot2R(THREE, engineCtx = {}) {
       ownMats = null;
     }
     mats = nextMats;
-    flange.material = mats.brushedSteel;
-    motorDrum.material = mats.anodizedAluminum;
-    mainShaft.material = mats.brushedSteel;
-    j1Bearing.material = mats.copper;
-    j1Housing.material = mats.industrialSteel;
-    l1Core.material = mats.anodizedAluminum;
-    l1Top.material = mats.brushedSteel;
-    l1Bot.material = mats.industrialSteel;
-    l1Conduit.material = mats.rubber;
-    j2Shaft.material = mats.brushedSteel;
-    j2Bearing.material = mats.copper;
-    j2Housing.material = mats.anodizedAluminum;
-    l2Core.material = mats.industrialSteel;
-    l2Top.material = mats.brushedSteel;
-    l2Conduit.material = mats.rubber;
-    wristCollar.material = mats.brushedSteel;
-    gripBody.material = mats.anodizedAluminum;
-    gripRail.material = mats.brushedSteel;
-    jawLeftMetal.material = mats.titanium;
-    jawRightMetal.material = mats.titanium;
-    jawLeftPad.material = mats.rubber;
-    jawRightPad.material = mats.rubber;
-    collet.material = mats.copper;
-    for (const b of baseBolts) b.material = mats.titanium;
     for (const v of payloadViews.values()) v.cap.material = mats.brushedSteel;
+    applyWorkbenchVisuals(wbVisualState);
   }
 
   function updateVisuals(dt, opts = {}) {
@@ -517,14 +608,8 @@ export function createIndustrialRobot2R(THREE, engineCtx = {}) {
     jawLeft.position.z = -jawHalfGap;
     jawRight.position.z = jawHalfGap;
 
-    // Vista explosionada continua a lo largo del eje Y (herramienta de inspección)
-    j1Bearing.position.y = 0.050 + curExplode * 0.024;
-    link1Pivot.position.y = 0.062 + curExplode * 0.055;
-    j1Dial.position.y = 0.0165 + curExplode * 0.022;
-    j2Bearing.position.y = -0.014 - curExplode * 0.012;
-    elbowPivot.position.y = 0.034 + curExplode * 0.052;
-    j2Dial.position.y = 0.0155 + curExplode * 0.022;
-    gripperGroup.position.y = -0.026 - curExplode * 0.028;
+    // Pose visual de inspección aplicada únicamente a hijos de representación (0 deriva en pivotes)
+    syncRepresentationOffsets();
 
     // Color de estado del anillo LED (colisión > límite/singularidad > normal)
     if (opts.colliding) {
@@ -583,9 +668,20 @@ export function createIndustrialRobot2R(THREE, engineCtx = {}) {
     }
   }
 
+  function isVisibleInRobotHierarchy(obj) {
+    let cur = obj;
+    while (cur && cur !== root) {
+      if (cur.visible === false) return false;
+      cur = cur.parent;
+    }
+    return true;
+  }
+
   function inspectFromRay(raycaster) {
-    const hits = raycaster.intersectObject(solidRoot, true);
-    const hitsBase = hits.length === 0 ? raycaster.intersectObject(baseGroup, true) : hits;
+    const hits = raycaster.intersectObject(solidRoot, true).filter((h) => isVisibleInRobotHierarchy(h.object));
+    const hitsBase = hits.length === 0
+      ? raycaster.intersectObject(baseGroup, true).filter((h) => isVisibleInRobotHierarchy(h.object))
+      : hits;
     if (hitsBase.length === 0) return null;
     let cur = hitsBase[0].object;
     while (cur && cur !== root) {
@@ -604,6 +700,14 @@ export function createIndustrialRobot2R(THREE, engineCtx = {}) {
     solidArm: { root: solidRoot, link1Pivot, elbowPivot, applyLengths },
     ghostArm: { root: ghostRoot, link1Pivot: gLink1Pivot, elbowPivot: gElbowPivot, applyLengths },
     applyLengths,
+    applyWorkbenchVisuals,
+    getKinematicFrames() {
+      return {
+        link1Pivot: [link1Pivot.position.x, link1Pivot.position.y, link1Pivot.position.z],
+        elbowPivot: [elbowPivot.position.x, elbowPivot.position.y, elbowPivot.position.z],
+        tipGroup: [tipGroup.position.x, tipGroup.position.y, tipGroup.position.z],
+      };
+    },
     setToolMode(mode) {
       const isStylus = mode === 'stylus';
       gripperGroup.visible = !isStylus;

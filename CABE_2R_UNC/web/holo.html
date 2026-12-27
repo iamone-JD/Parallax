@@ -583,7 +583,7 @@
   <div class="hud-top">
     <div class="brand-pill">
       <b>Parallax XR // Labs</b>
-      <span class="tag" id="phase-tag">v2.4 · PBR + Workbench + OST + XR</span>
+      <span class="tag" id="phase-tag">v2.5 · PBR + Workbench + OST + XR</span>
     </div>
     <div class="hud-top-actions">
       <button type="button" class="hud-toggle" id="btn-toggle-hud" aria-expanded="true">Ocultar panel</button>
@@ -634,6 +634,8 @@
       <button type="button" id="btn-top">Vista superior</button>
       <button type="button" id="btn-3d">Vista 3D</button>
     </div>
+
+    <button type="button" id="btn-workbench" class="xr-cta" aria-pressed="false" hidden>🧰 Modo Workbench: OFF (inspección de piezas)</button>
 
     <div id="arm-controls">
       <p class="hud-title">Control del brazo 2R</p>
@@ -702,7 +704,6 @@
       </div>
     </div>
 
-    <button type="button" id="btn-workbench" class="xr-cta" aria-pressed="false" hidden>🧰 Modo Workbench: OFF (inspección de piezas)</button>
     <div id="custom-lab-controls" hidden></div>
     <div id="workbench-panel" hidden></div>
 
@@ -806,6 +807,7 @@
     import { WorkbenchSession } from './workbench/session.js';
     import { createWorkbenchInspector } from './workbench/inspector.js';
     import { createIndustrialRobot2R } from './labs/robotics/robotModel.js';
+    import { createRoboticsWorkbenchAdapter } from './labs/robotics/workbenchAdapter.js';
     import {
       DEFAULT_JOINT_LIMITS,
       solveIKWithLimits,
@@ -1298,24 +1300,216 @@
       },
     });
 
+    const armWorkbenchAdapter = createRoboticsWorkbenchAdapter({
+      getModel: () => industrialRobot,
+      getState: () => ({
+        L1,
+        L2,
+        targetX,
+        targetY,
+        useElbowUp,
+        jointLimitsEnabled,
+        gripperClosed,
+        toolMode,
+        safetyObstacle,
+        aDeg: robotMotion.aDeg,
+        bDeg: robotMotion.bDeg,
+        velA: robotMotion.velA,
+        velB: robotMotion.velB,
+        heldPayloadId: pickPlace.heldPayloadId,
+        completedCount: pickPlace.completedCount,
+        payloadCount: pickPlace.payloads.length,
+        pickActive: pickPlace.active,
+        pickPhase: pickPlace.phase,
+      }),
+      pauseAutoMotion() {
+        stopTrajectory();
+        pickPlace.stopAutoCycle();
+      },
+      syncTargetToFk(x, y) {
+        targetX = x;
+        targetY = y;
+      },
+      setTarget(tx, ty, instant = false) {
+        const clamped = clampTargetToArea(tx, ty, restrictToBoard);
+        targetX = clamped.x;
+        targetY = clamped.y;
+        const ik = solveIKWithLimits(
+          targetX,
+          targetY,
+          L1,
+          L2,
+          useElbowUp,
+          jointLimitsEnabled ? DEFAULT_JOINT_LIMITS : null,
+        );
+        if (instant) {
+          robotMotion.aDeg = ik.active.a;
+          robotMotion.bDeg = ik.active.b;
+          robotMotion.velA = 0;
+          robotMotion.velB = 0;
+          curA = (ik.active.a * Math.PI) / 180;
+          curB = (ik.active.b * Math.PI) / 180;
+        }
+        return { ik };
+      },
+      flipElbow(instant = false) {
+        useElbowUp = !useElbowUp;
+        if (instant) {
+          const ik = solveIKWithLimits(
+            targetX,
+            targetY,
+            L1,
+            L2,
+            useElbowUp,
+            jointLimitsEnabled ? DEFAULT_JOINT_LIMITS : null,
+          );
+          robotMotion.aDeg = ik.active.a;
+          robotMotion.bDeg = ik.active.b;
+          robotMotion.velA = 0;
+          robotMotion.velB = 0;
+          curA = (ik.active.a * Math.PI) / 180;
+          curB = (ik.active.b * Math.PI) / 180;
+        }
+        return { useElbowUp };
+      },
+      toggleGripper() {
+        pickPlace.stopAutoCycle();
+        gripperClosed = !gripperClosed;
+        const tipXNow = L1 * Math.cos((robotMotion.aDeg * Math.PI) / 180) + L2 * Math.cos(((robotMotion.aDeg + robotMotion.bDeg) * Math.PI) / 180);
+        const tipYNow = L1 * Math.sin((robotMotion.aDeg * Math.PI) / 180) + L2 * Math.sin(((robotMotion.aDeg + robotMotion.bDeg) * Math.PI) / 180);
+        const res = pickPlace.toggleManualGrip(tipXNow, tipYNow, gripperClosed);
+        industrialRobot.setGripperClosed(gripperClosed);
+        const msg = res.action === 'grasped'
+          ? `Pinza cerrada: sosteniendo ${res.payload.label}.`
+          : (res.action === 'released'
+            ? `Pieza ${res.payload ? res.payload.label : ''} depositada.`
+            : (gripperClosed ? 'Pinza cerrada (vacía).' : 'Pinza abierta.'));
+        return { gripperClosed, message: msg };
+      },
+      togglePickPlace() {
+        stopTrajectory();
+        if (pickPlace.active) {
+          pickPlace.stopAutoCycle();
+        } else {
+          toolMode = 'gripper';
+          industrialRobot.setToolMode('gripper');
+          pickPlace.startAutoCycle();
+        }
+        return pickPlace.active;
+      },
+      toggleLimits() {
+        jointLimitsEnabled = !jointLimitsEnabled;
+        return jointLimitsEnabled;
+      },
+      toggleObstacle() {
+        safetyObstacle.enabled = !safetyObstacle.enabled;
+        return safetyObstacle.enabled;
+      },
+      onSyncUi() {
+        if (typeof syncRobotButtons === 'function') syncRobotButtons();
+      },
+      serialize() {
+        return {
+          L1,
+          L2,
+          targetX,
+          targetY,
+          useElbowUp,
+          jointLimitsEnabled,
+          gripperClosed,
+          toolMode,
+          obstacleEnabled: Boolean(safetyObstacle.enabled),
+          aDeg: robotMotion.aDeg,
+          bDeg: robotMotion.bDeg,
+          heldPayloadId: pickPlace.heldPayloadId,
+          completedCount: pickPlace.completedCount,
+          payloads: pickPlace.payloads.map((p) => ({ ...p })),
+        };
+      },
+      restore(s) {
+        if (!s || typeof s !== 'object') return false;
+        L1 = Math.max(10, Math.min(30, Number(s.L1) || 20));
+        L2 = Math.max(10, Math.min(30, Number(s.L2) || 20));
+        targetX = Number.isFinite(s.targetX) ? Math.max(-45, Math.min(55, s.targetX)) : 20;
+        targetY = Number.isFinite(s.targetY) ? Math.max(-45, Math.min(45, s.targetY)) : 20;
+        useElbowUp = Boolean(s.useElbowUp);
+        jointLimitsEnabled = s.jointLimitsEnabled !== false;
+        gripperClosed = Boolean(s.gripperClosed);
+        toolMode = s.toolMode === 'stylus' ? 'stylus' : 'gripper';
+        safetyObstacle.enabled = Boolean(s.obstacleEnabled);
+        robotMotion.aDeg = Number.isFinite(s.aDeg) ? s.aDeg : 0;
+        robotMotion.bDeg = Number.isFinite(s.bDeg) ? s.bDeg : 90;
+        robotMotion.velA = 0;
+        robotMotion.velB = 0;
+        curA = (robotMotion.aDeg * Math.PI) / 180;
+        curB = (robotMotion.bDeg * Math.PI) / 180;
+        if (Array.isArray(s.payloads)) {
+          pickPlace.payloads = s.payloads.map((p) => ({
+            ...p,
+            x: Number.isFinite(p.x) ? p.x : p.homeX,
+            y: Number.isFinite(p.y) ? p.y : p.homeY,
+          }));
+        }
+        pickPlace.heldPayloadId = s.heldPayloadId || null;
+        pickPlace.completedCount = Number(s.completedCount) || 0;
+        pickPlace.stopAutoCycle();
+        solidArm.applyLengths(L1, L2);
+        ghostArm.applyLengths(L1, L2);
+        industrialRobot.setToolMode(toolMode);
+        industrialRobot.setGripperClosed(gripperClosed);
+        return true;
+      },
+      resetAll() {
+        stopTrajectory();
+        pickPlace.resetPayloads();
+        L1 = 20;
+        L2 = 20;
+        targetX = 20;
+        targetY = 20;
+        useElbowUp = false;
+        jointLimitsEnabled = true;
+        gripperClosed = false;
+        toolMode = 'gripper';
+        safetyObstacle.enabled = false;
+        robotMotion.aDeg = 0;
+        robotMotion.bDeg = 90;
+        robotMotion.velA = 0;
+        robotMotion.velB = 0;
+        curA = 0;
+        curB = Math.PI / 2;
+        solidArm.applyLengths(20, 20);
+        ghostArm.applyLengths(20, 20);
+        industrialRobot.setToolMode('gripper');
+        industrialRobot.setGripperClosed(false);
+        industrialRobot.setExplode(0);
+        if (sL1 && sL2) { sL1.value = 20; sL2.value = 20; vL1.textContent = '20 cm'; vL2.textContent = '20 cm'; }
+        if (sRobotExplode) { sRobotExplode.value = 0; vRobotExplode.textContent = '0%'; }
+        updateRings();
+      },
+    });
+
+    function getActiveWorkbenchAdapter() {
+      if (activeLabId === 'arm') return armWorkbenchAdapter;
+      if (activeCustomLab && typeof activeCustomLab.getWorkbenchAdapter === 'function') {
+        return activeCustomLab.getWorkbenchAdapter();
+      }
+      return null;
+    }
+
     function unmountWorkbenchUi(reason = 'unmount') {
       if (workbenchInspector) {
         workbenchInspector.dispose();
         workbenchInspector = null;
       }
-      if (activeCustomLab && typeof activeCustomLab.getWorkbenchAdapter === 'function') {
-        const adapter = activeCustomLab.getWorkbenchAdapter();
-        if (adapter && typeof adapter.bindSession === 'function') adapter.bindSession(null);
-      }
+      const adapter = getActiveWorkbenchAdapter();
+      if (adapter && typeof adapter.bindSession === 'function') adapter.bindSession(null);
       workbenchSession.detachAdapter(reason);
       wbPanelEl.hidden = true;
       wbPanelEl.replaceChildren();
     }
 
     function syncWorkbenchUiForActiveLab() {
-      const adapter = (activeCustomLab && typeof activeCustomLab.getWorkbenchAdapter === 'function')
-        ? activeCustomLab.getWorkbenchAdapter()
-        : null;
+      const adapter = getActiveWorkbenchAdapter();
       btnWorkbench.hidden = !adapter;
       btnWorkbench.setAttribute('aria-pressed', String(Boolean(adapter && workbenchEnabled)));
       btnWorkbench.textContent = (adapter && workbenchEnabled)
@@ -1324,10 +1518,12 @@
 
       if (!adapter || !workbenchEnabled) {
         unmountWorkbenchUi('mode_off');
-        if (activeCustomLab) customControlsEl.hidden = false;
+        if (activeLabId === 'arm') armControlsEl.hidden = false;
+        else if (activeCustomLab) customControlsEl.hidden = false;
         return;
       }
 
+      armControlsEl.hidden = true;
       customControlsEl.hidden = true;
       wbPanelEl.hidden = false;
       if (workbenchInspector) {
@@ -1383,10 +1579,10 @@
         armControlsEl.hidden = false;
         customControlsEl.hidden = true;
         customControlsEl.replaceChildren();
-        btnWorkbench.hidden = true;
         ARM_METRIC_LABELS.forEach((lbl, i) => { metricLabels[i].textContent = lbl; });
         hintBottomEl.textContent = 'Arrastra el nodo naranja o activa Control por cámara: pellizca (pulgar + índice) para mover, haz ✌️ para invertir el codo.';
         setCameraPose([0.32, 0.56, 0.44], [0.16, 0.05, -0.10]);
+        syncWorkbenchUiForActiveLab();
       } else {
         armLabGroup.visible = false;
         armControlsEl.hidden = true;
@@ -1442,9 +1638,17 @@
         if (partHit && !hitsHandle) {
           robPartTitle.textContent = partHit.title;
           robPartDesc.textContent = partHit.desc;
+          if (workbenchEnabled && isPrimary) {
+            workbenchSession.selectPart(partHit.id);
+          }
         }
         const hitsBoard = raycaster.intersectObject(board, false).length > 0;
         if (hitsHandle || (hitsBoard && isPrimary && !partHit)) {
+          const lock = armWorkbenchAdapter.isMotionBlocked();
+          if (lock.blocked) {
+            if (workbenchEnabled) workbenchSession.notifyFeedback('warn', lock.code, lock.message, lock.hint);
+            return;
+          }
           stopTrajectory();
           pickPlace.stopAutoCycle();
           syncRobotButtons();
@@ -1593,6 +1797,7 @@
 
     trajButtons.forEach((b) => {
       b.onclick = () => {
+        if (armWorkbenchAdapter.isMotionBlocked().blocked) return;
         const kind = b.dataset.traj;
         if (activeTraj === kind) {
           stopTrajectory();
@@ -1612,7 +1817,10 @@
       btnToggleHud.textContent = collapsed ? 'Mostrar panel' : 'Ocultar panel';
     };
 
-    btnFlip.onclick = () => { useElbowUp = !useElbowUp; };
+    btnFlip.onclick = () => {
+      if (armWorkbenchAdapter.isMotionBlocked().blocked) return;
+      useElbowUp = !useElbowUp;
+    };
     btnGhost.onclick = () => {
       showGhost = !showGhost;
       btnGhost.setAttribute('aria-pressed', String(showGhost));
@@ -1683,6 +1891,7 @@
     }
 
     btnGrip.onclick = () => {
+      if (armWorkbenchAdapter.isMotionBlocked().blocked) return;
       pickPlace.stopAutoCycle();
       gripperClosed = !gripperClosed;
       const tipXNow = L1 * Math.cos(curA) + L2 * Math.cos(curA + curB);
@@ -1692,6 +1901,7 @@
       syncRobotButtons();
     };
     btnPickPlace.onclick = () => {
+      if (armWorkbenchAdapter.isMotionBlocked().blocked) return;
       stopTrajectory();
       if (pickPlace.active) {
         pickPlace.stopAutoCycle();
@@ -1809,9 +2019,11 @@
             workspaceRoot.worldToLocal(xrLocalPt);
             if (Math.abs(xrLocalPt.y - 0.12) < 0.28) {
               if (activeLabId === 'arm') {
-                const clamped = clampTargetToArea(xrLocalPt.x / CM, -xrLocalPt.z / CM, restrictToBoard);
-                targetX = clamped.x;
-                targetY = clamped.y;
+                if (!armWorkbenchAdapter.isMotionBlocked().blocked) {
+                  const clamped = clampTargetToArea(xrLocalPt.x / CM, -xrLocalPt.z / CM, restrictToBoard);
+                  targetX = clamped.x;
+                  targetY = clamped.y;
+                }
               } else if (activeCustomLab) {
                 activeCustomLab.onGrab(xrLocalPt.x / CM, -xrLocalPt.z / CM, true);
               }
@@ -1885,7 +2097,7 @@
           workspaceRoot.visible = true;
           controls.enabled = true;
           btnXr.textContent = '✦ Entrar en RA / Gafas (WebXR)';
-          phaseTag.textContent = 'v2.4 · PBR + Workbench + OST + XR';
+          phaseTag.textContent = 'v2.5 · PBR + Workbench + OST + XR';
         });
 
         renderer.xr.setReferenceSpaceType('local-floor');
@@ -2088,16 +2300,20 @@
         camCursorRing.visible = false;
         camBar.classList.add('pinching');
         if (activeLabId === 'arm') {
-          const next = clampTargetToArea(
-            targetX + (aimX - targetX) * 0.35,
-            targetY + (aimY - targetY) * 0.35,
-            restrictToBoard,
-          );
-          targetX = next.x;
-          targetY = next.y;
-          const ikCam = solveIKGeneral(targetX, targetY, L1, L2);
-          const outCam = ikCam.status === 'out-max' || ikCam.status === 'out-min';
-          camState.textContent = outCam ? 'LÍMITE DE ALCANCE' : 'AGARRADO · MOVIENDO';
+          if (armWorkbenchAdapter.isMotionBlocked().blocked) {
+            camState.textContent = 'BLOQUEADO · FALTA PIEZA CRÍTICA';
+          } else {
+            const next = clampTargetToArea(
+              targetX + (aimX - targetX) * 0.35,
+              targetY + (aimY - targetY) * 0.35,
+              restrictToBoard,
+            );
+            targetX = next.x;
+            targetY = next.y;
+            const ikCam = solveIKGeneral(targetX, targetY, L1, L2);
+            const outCam = ikCam.status === 'out-max' || ikCam.status === 'out-min';
+            camState.textContent = outCam ? 'LÍMITE DE ALCANCE' : 'AGARRADO · MOVIENDO';
+          }
         } else if (activeCustomLab) {
           activeCustomLab.onGrab(aimX, aimY, true);
           camState.textContent = `MANIPULANDO · ${activeCustomLab.name.toUpperCase()}`;
@@ -2369,6 +2585,7 @@
     window.addEventListener('beforeunload', () => {
       stopCamControl();
       unmountWorkbenchUi('unload');
+      armWorkbenchAdapter.dispose();
       workbenchSession.dispose();
       classroomClient.disconnect();
     });
@@ -2418,23 +2635,29 @@
       }
 
       if (activeLabId === 'arm') {
+        const armLock = armWorkbenchAdapter.isMotionBlocked();
         const curTipX = L1 * Math.cos(curA) + L2 * Math.cos(curA + curB);
         const curTipY = L1 * Math.sin(curA) + L2 * Math.sin(curA + curB);
-        const ppCmd = pickPlace.update(dt, curTipX, curTipY);
-        if (ppCmd && !isDragging) {
-          targetX = ppCmd.targetX;
-          targetY = ppCmd.targetY;
-          if (gripperClosed !== ppCmd.gripperClosed) {
-            gripperClosed = ppCmd.gripperClosed;
-            industrialRobot.setGripperClosed(gripperClosed);
-            syncRobotButtons();
+        if (!armLock.blocked) {
+          const ppCmd = pickPlace.update(dt, curTipX, curTipY);
+          if (ppCmd && !isDragging) {
+            targetX = ppCmd.targetX;
+            targetY = ppCmd.targetY;
+            if (gripperClosed !== ppCmd.gripperClosed) {
+              gripperClosed = ppCmd.gripperClosed;
+              industrialRobot.setGripperClosed(gripperClosed);
+              syncRobotButtons();
+            }
+          } else if (activeTraj && !isDragging) {
+            trajPhase = (trajPhase + dt * 0.16) % 1;
+            const pt = sampleTrajectory(activeTraj, trajPhase, L1, L2);
+            const clamped = clampTargetToArea(pt.x, pt.y, restrictToBoard);
+            targetX = clamped.x;
+            targetY = clamped.y;
           }
-        } else if (activeTraj && !isDragging) {
-          trajPhase = (trajPhase + dt * 0.16) % 1;
-          const pt = sampleTrajectory(activeTraj, trajPhase, L1, L2);
-          const clamped = clampTargetToArea(pt.x, pt.y, restrictToBoard);
-          targetX = clamped.x;
-          targetY = clamped.y;
+        } else if (activeTraj || pickPlace.active) {
+          stopTrajectory();
+          pickPlace.stopAutoCycle();
         }
 
         const ik = solveIKWithLimits(
@@ -2448,7 +2671,9 @@
         const active = ik.active;
         const alt = ik.alt;
 
-        const motion = robotMotion.step(active.a, active.b, dt);
+        const motion = armLock.blocked
+          ? { aDeg: robotMotion.aDeg, bDeg: robotMotion.bDeg, velA: 0, velB: 0, accA: 0, accB: 0 }
+          : robotMotion.step(active.a, active.b, dt);
         curA = (motion.aDeg * Math.PI) / 180;
         curB = (motion.bDeg * Math.PI) / 180;
         solidArm.link1Pivot.rotation.y = curA;
@@ -2468,14 +2693,14 @@
           vel: linVel,
           colliding: col.colliding,
           nearSingularity: jac.nearSingularity,
-          limited: ik.limited,
+          limited: ik.limited || armLock.blocked,
           payloads: pickPlace.payloads,
           heldPayloadId: pickPlace.heldPayloadId,
           obstacle: safetyObstacle,
         });
 
         // La estela 3D traza únicamente la posición REAL de la punta del brazo (nunca fuera del área ni del alcance)
-        if (isDragging || camPinching || xrPinching || Boolean(activeTraj) || pickPlace.active) {
+        if (!armLock.blocked && (isDragging || camPinching || xrPinching || Boolean(activeTraj) || pickPlace.active)) {
           const insideBoard = !restrictToBoard || (
             tipX >= BOARD_BOUNDS.minX - 0.1 && tipX <= BOARD_BOUNDS.maxX + 0.1 &&
             tipY >= BOARD_BOUNDS.minY - 0.1 && tipY <= BOARD_BOUNDS.maxY + 0.1
@@ -2483,7 +2708,7 @@
           if (insideBoard) pushTrailPoint(tipX, tipY);
         }
 
-        ghostArm.root.visible = Boolean(showGhost && alt);
+        ghostArm.root.visible = Boolean(showGhost && alt && !armLock.blocked);
         if (alt) {
           curGA = lerpAngleRad(curGA, (alt.a * Math.PI) / 180, smooth);
           curGB = lerpAngleRad(curGB, (alt.b * Math.PI) / 180, smooth);
@@ -2496,7 +2721,7 @@
         floorTarget.position.set(targetX * CM, 0.016, -targetY * CM);
 
         const outOfBounds = ik.status === 'out-max' || ik.status === 'out-min';
-        outerRing.material.color.setHex(col.colliding ? 0xef4444 : (outOfBounds || jac.nearSingularity ? 0xffb020 : 0x00e5ff));
+        outerRing.material.color.setHex(col.colliding ? 0xef4444 : (outOfBounds || jac.nearSingularity || armLock.blocked ? 0xffb020 : 0x00e5ff));
 
         mX.textContent = tipX.toFixed(1);
         mY.textContent = tipY.toFixed(1);
@@ -2507,16 +2732,20 @@
 
         if (nowPerf - lastRobotHudMs > 120) {
           lastRobotHudMs = nowPerf;
-          const badgeTxt = col.colliding ? 'COLISIÓN' : (ik.limited ? 'LÍMITE' : (jac.nearSingularity ? 'SINGULAR' : 'OK'));
+          const badgeTxt = armLock.blocked ? 'BLOQUEADO' : (col.colliding ? 'COLISIÓN' : (ik.limited ? 'LÍMITE' : (jac.nearSingularity ? 'SINGULAR' : 'OK')));
           robBadge.textContent = badgeTxt;
           robBadge.className = 'net-badge ' + (badgeTxt === 'OK' ? 'ok' : 'err');
           robKinReadout.textContent =
             `Jacobiano w = ${jac.manipulability.toFixed(2)} · det(J) = ${jac.det.toFixed(1)}\n` +
             `ω₁ = ${motion.velA.toFixed(1)} °/s · ω₂ = ${motion.velB.toFixed(1)} °/s · |v| = ${linVel.speed.toFixed(1)} cm/s\n` +
             `Pick&Place: ${pickPlace.completedCount}/${pickPlace.payloads.length} piezas (${pickPlace.phase})`;
+          armWorkbenchAdapter.updateLiveReadout();
         }
 
-        if (col.colliding) {
+        if (armLock.blocked) {
+          statusBar.className = 'status-bar warn';
+          statusBar.textContent = 'BLOQUEADO · FALTA PIEZA CRÍTICA (REARMA LA PINZA)';
+        } else if (col.colliding) {
           statusBar.className = 'status-bar warn';
           statusBar.textContent = `COLISIÓN DETECTADA · ${col.hits[0].link.toUpperCase()} CON OBSTÁCULO`;
         } else if (ik.limited) {
@@ -2616,6 +2845,8 @@
     const initialLab = urlParams.get('lab');
     if (initialLab && ['arm', 'atom', 'network'].includes(initialLab)) {
       switchLab(initialLab);
+    } else {
+      syncWorkbenchUiForActiveLab();
     }
     perfMon.recordLoadTime(performance.now() - initStartMs);
     renderer.setAnimationLoop(renderFrame);

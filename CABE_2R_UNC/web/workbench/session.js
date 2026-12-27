@@ -294,9 +294,12 @@ export class WorkbenchSession {
     this.cancelActiveGesture('recover_view');
     this.isolatedPartId = null;
     this.inspectionFactors.clear();
+    if (this.adapter && typeof this.adapter.recoverVisuals === 'function') {
+      this.adapter.recoverVisuals();
+    }
     this._pushPresentationToAdapter();
     if (this.onRecoverCamera) this.onRecoverCamera();
-    this._setFeedback('info', 'VIEW_RECOVERED', 'Vista local recuperada sin modificar conexiones ni estado científico.');
+    this._setFeedback('info', 'VIEW_RECOVERED', 'Vista local recuperada sin modificar el estado científico.');
   }
 
   /**

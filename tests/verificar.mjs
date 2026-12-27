@@ -766,7 +766,7 @@ new vm.Script(holoModBody);
       invert() { const m = new Mat4(); m.e[12] = -this.e[12]; m.e[13] = -this.e[13]; m.e[14] = -this.e[14]; return m; }
       premultiply(m) { this.e[12] += m.e[12]; this.e[13] += m.e[13]; this.e[14] += m.e[14]; return this; }
     }
-    class Color { setHex() { return this; } multiplyScalar() { return this; } }
+    class Color { setHex() { return this; } setRGB() { return this; } multiplyScalar() { return this; } }
     class Geo {
       constructor() { geoAlive++; this._d = false; this.attributes = {}; }
       setAttribute(k, v) { this.attributes[k] = v; }
@@ -796,8 +796,9 @@ new vm.Script(holoModBody);
     }
     class Mesh extends Obj3D { constructor(g, m) { super(); this.geometry = g; this.material = m; } }
     class InstMesh extends Mesh {
-      constructor(g, m, count) { super(g, m); this.count = count; this.instanceMatrix = { needsUpdate: false }; }
+      constructor(g, m, count) { super(g, m); this.count = count; this.instanceMatrix = { needsUpdate: false }; this.instanceColor = { needsUpdate: false }; }
       setMatrixAt() {}
+      setColorAt() {}
       dispose() {}
     }
     const THREE_MOCK = {
@@ -887,20 +888,38 @@ new vm.Script(holoModBody);
       atomLab.onGrab(36, 9, true);
       atomLab.onGrab(36, 9, false);
       atomLab.onPeaceGesture();
+      const atomWbSess = new wbSessionMod.WorkbenchSession();
+      const atomWbAdapt = atomLab.getWorkbenchAdapter();
+      atomWbAdapt.bindSession(atomWbSess);
+      atomWbSess.attachAdapter('atom', atomWbAdapt);
+      const atomWbInsp = wbInspMod.createWorkbenchInspector(makeEl('div'), atomWbSess, {
+        renderLabShortcuts: atomWbAdapt.renderWorkbenchShortcuts,
+      });
+      atomWbSess.setInspectionFactor('atom.cloud', 1.0);
+      atomWbSess.isolatePart('atom.protons');
+      atomWbSess.commitCommand({ type: 'change_electrons', delta: -1 });
+      atomWbSess.undo();
       atomLab.update(0.2, 2.0);
+      atomWbInsp.dispose();
+      atomWbSess.dispose();
       atomLab.reset();
       atomLab.dispose();
       if (geoAlive !== baseGeo || matAlive !== baseMat || texAlive !== baseTex) {
         throw new Error(`Fuga GPU en Atomic Lab ciclo ${cycle}: geo=${geoAlive - baseGeo}, mat=${matAlive - baseMat}, tex=${texAlive - baseTex}`);
       }
 
-      // Ciclo completo de Robotics Lab Industrial PBR (Fase 4): perfiles, vista explosionada, piezas y dispose
+      // Ciclo completo de Robotics Lab Industrial PBR + Workbench (Fase 4 + Entrega 2): perfiles, aislamiento, vista explosionada y dispose
       const rob = robotMod.createIndustrialRobot2R(THREE_MOCK, { mats, profile: pBal });
       rob.applyLengths(24, 16);
       rob.setToolMode('stylus');
       rob.setToolMode('gripper');
       rob.setGripperClosed(true);
       rob.setExplode(0.8);
+      rob.applyWorkbenchVisuals({
+        isolatedIds: new Set(['robot.joint2', 'robot.j2_cover']),
+        inspectionFactors: { 'robot.link1': 1.0, 'robot.j2_cover': 0.8 },
+        installedMap: { 'robot.j1_cover': true, 'robot.j2_cover': false, 'robot.gripper': true },
+      });
       rob.updateVisuals(0.016, {
         tipX: 20,
         tipY: 20,
@@ -1362,3 +1381,354 @@ for (const tok of ['.cover', '.pcb', '.chassis', 'applyWorkbenchVisuals', 'COVER
   if (!devSrc.includes(tok)) throw new Error(`Falta sub-ensamblaje Workbench (${tok}) en devices.js`);
 }
 console.log('[PASS] 30. Integración Workbench en holo.html y sub-ensamblajes del switch en devices.js validados');
+
+// 31. Entrega 2 Atomic Lab Workbench (Sección 5.2): explorar sin alterar ciencia, H -> H+, Undo y corte Z
+{
+  const wbSessMod = await import('../CABE_2R_UNC/web/workbench/session.js');
+  const wbInspMod = await import('../CABE_2R_UNC/web/workbench/inspector.js');
+
+  const prevDoc = globalThis.document;
+  const makeEl = (tag) => {
+    const el = {
+      tagName: tag, className: '', textContent: '', value: '', type: '', hidden: false, disabled: false,
+      style: {}, attrs: {}, children: [], scrollTop: 0,
+      setAttribute(k, v) { this.attrs[k] = v; },
+      addEventListener() {}, removeEventListener() {},
+      append(...xs) { this.children.push(...xs); },
+      appendChild(x) { this.children.push(x); return x; },
+      replaceChildren(...xs) { this.children = [...xs]; },
+    };
+    return el;
+  };
+  globalThis.document = {
+    createElement: (t) => makeEl(t),
+    createDocumentFragment: () => makeEl('frag'),
+  };
+
+  try {
+    class Vec3 {
+      constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+      set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+      copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
+      clone() { return new Vec3(this.x, this.y, this.z); }
+      addScaledVector(v, s) { this.x += v.x * s; this.y += v.y * s; this.z += v.z * s; return this; }
+      normalize() { const l = Math.hypot(this.x, this.y, this.z) || 1; this.x /= l; this.y /= l; this.z /= l; return this; }
+      lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; }
+      setScalar(s) { this.x = s; this.y = s; this.z = s; return this; }
+    }
+    class Color { setHex() { return this; } setRGB() { return this; } }
+    class Geo { constructor() { this.attributes = {}; } setAttribute(k, v) { this.attributes[k] = v; } dispose() {} }
+    class Mat { constructor(o = {}) { Object.assign(this, o); this.color = new Color(); this.emissive = new Color(); } dispose() {} }
+    class Obj3D {
+      constructor() { this.children = []; this.position = new Vec3(); this.rotation = new Vec3(); this.scale = new Vec3(1, 1, 1); this.userData = {}; this.visible = true; this.parent = null; }
+      add(...os) { for (const o of os) { o.parent = this; this.children.push(o); } }
+      remove(...os) { for (const o of os) { const i = this.children.indexOf(o); if (i >= 0) { this.children.splice(i, 1); o.parent = null; } } }
+      updateMatrix() {}
+    }
+    class Mesh extends Obj3D { constructor(g, m) { super(); this.geometry = g; this.material = m; } }
+    class InstMesh extends Mesh {
+      constructor(g, m, count) { super(g, m); this.count = count; this.instanceMatrix = { needsUpdate: false }; this.instanceColor = { needsUpdate: false }; }
+      setMatrixAt() {}
+      setColorAt() {}
+      dispose() {}
+    }
+    const THREE_M = {
+      DoubleSide: 2, AdditiveBlending: 2, Vector3: Vec3, Color, Object3D: Obj3D, Group: Obj3D, Mesh, Points: Mesh, InstancedMesh: InstMesh,
+      BufferGeometry: Geo, SphereGeometry: Geo, TorusGeometry: Geo, RingGeometry: Geo,
+      BufferAttribute: class { constructor(a, s) { this.array = a; this.itemSize = s; } },
+      MeshStandardMaterial: Mat, MeshBasicMaterial: Mat, ShaderMaterial: Mat,
+    };
+
+    const atomLab = atomMod.createAtomLab(THREE_M, { profile: perfMod.getProfileConfig('BALANCED') });
+    const adapter = atomLab.getWorkbenchAdapter();
+    const session = new wbSessMod.WorkbenchSession();
+    adapter.bindSession(session);
+    session.attachAdapter('atom', adapter);
+    const insp = wbInspMod.createWorkbenchInspector(makeEl('div'), session, {
+      renderLabShortcuts: adapter.renderWorkbenchShortcuts,
+    });
+
+    // 1. Verificar árbol de piezas atómico y 9 elementos
+    if (atomMod.ELEMENTS.length !== 9) throw new Error(`Se esperaban 9 elementos IUPAC/NIST, encontrados ${atomMod.ELEMENTS.length}`);
+    const ids = session.listParts().map((p) => p.id);
+    for (const reqId of ['atom', 'atom.nucleus', 'atom.protons', 'atom.neutrons', 'atom.cloud', 'atom.density', 'atom.isosurface', 'atom.clip_z', 'atom.bohr']) {
+      if (!ids.includes(reqId)) throw new Error(`Falta pieza atómica ${reqId} en Workbench`);
+    }
+
+    // 2. Vista explosionada + corte Z + cambio a Bohr sobre H neutro: conserva Z=1, N=0, e-=1 y 0 fotones
+    session.setInspectionFactor('atom.cloud', 1.0);
+    session.isolatePart('atom.nucleus');
+    const clipInspect = adapter.inspect('atom.clip_z');
+    clipInspect.actions[0].onVisualAction(); // activar corte Z
+    const bohrInspect = adapter.inspect('atom.bohr');
+    bohrInspect.actions[0].onVisualAction(); // cambiar a Bohr pedagógico
+    atomLab.update(0.05, 1.0);
+
+    const stExploded = adapter.getScientificState();
+    if (stExploded.z !== 1 || stExploded.neutrons !== 0 || stExploded.electrons !== 1 || stExploded.charge !== 0) {
+      throw new Error(`Explorar/vista explosionada no debe alterar composición de H neutro: ${JSON.stringify(stExploded)}`);
+    }
+    if (stExploded.photonCount !== 0 || session.canUndo()) {
+      throw new Error('Cambiar representación o inspeccionar no debe generar fotones ni ensuciar historial Undo');
+    }
+
+    // 3. Recuperar vista restaura corte Z, aislamiento y separación visual sin alterar H neutro
+    session.recoverView();
+    bohrInspect.actions[0].onVisualAction(); // regresar a cuántico para probar nube ligada
+    const stRec = adapter.getScientificState();
+    if (stRec.clipEnabled !== false || stRec.curExplode !== 0 || session.isolatedPartId !== null || stRec.electrons !== 1) {
+      throw new Error(`recoverView() debe restaurar corte y opacidad preservando H neutro: ${JSON.stringify(stRec)}`);
+    }
+
+    // 4. Ionizar H neutro -> H+ sin nube ligada y sin líneas espectrales disponibles
+    const ionRes = session.commitCommand({ type: 'change_electrons', delta: -1 });
+    if (!ionRes.ok) throw new Error('Falló ionización H -> H+');
+    const stIon = adapter.getScientificState();
+    if (stIon.ionSymbol !== 'H⁺' || stIon.electrons !== 0 || stIon.charge !== 1 || stIon.hasBoundCloud !== false) {
+      throw new Error(`Ion H+ esperado sin nube ligada: ${JSON.stringify(stIon)}`);
+    }
+    const noSpec = session.commitCommand({ type: 'emit_spectral_line' });
+    if (noSpec.ok || noSpec.code !== 'NO_SPECTRAL_LINE') {
+      throw new Error(`H+ no debe emitir líneas espectrales: ${JSON.stringify(noSpec)}`);
+    }
+
+    // 5. Deshacer restaura H neutro con nube ligada y espectro válido
+    if (!session.undo()) throw new Error('Undo tras ionización debe restaurar H neutro');
+    const stRestored = adapter.getScientificState();
+    if (stRestored.ionSymbol !== 'H' || stRestored.electrons !== 1 || stRestored.hasBoundCloud !== true) {
+      throw new Error(`Undo debe restaurar H neutro con nube ligada: ${JSON.stringify(stRestored)}`);
+    }
+    const specOk = session.commitCommand({ type: 'emit_spectral_line' });
+    if (!specOk.ok || specOk.code !== 'PHOTON_EMITTED') {
+      throw new Error(`H neutro restaurado debe emitir transición válida: ${JSON.stringify(specOk)}`);
+    }
+
+    // 6. Isótopo (Deuterio) + Constructor didáctico Z (He) + Undo atómicos
+    session.commitCommand({ type: 'change_neutrons', delta: 1 });
+    if (adapter.getScientificState().massNumber !== 2) throw new Error('Esperado Deuterio A=2');
+    session.undo();
+    session.commitCommand({ type: 'step_protons', direction: 1 });
+    if (adapter.getScientificState().symbol !== 'He') throw new Error('Esperado He tras p+ +1');
+    session.undo();
+    if (adapter.getScientificState().symbol !== 'H') throw new Error('Undo tras constructor Z debe restaurar H');
+
+    insp.dispose();
+    session.dispose();
+    atomLab.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+}
+console.log('[PASS] 31. Entrega 2 Atomic Lab Workbench validada (explorar sin alterar Z/N/e-, 0 fotones, H->H+, Undo y corte Z)');
+
+// 32. Entrega 2 Robotics Lab Workbench (Sección 5.3): 3 ciclos sin deriva, gripper_empty, bloqueo crítico y Pick & Place
+{
+  const kinMod = await import('../CABE_2R_UNC/web/shared/kinematics.js');
+  const robModelMod = await import('../CABE_2R_UNC/web/labs/robotics/robotModel.js');
+  const robAdvMod = await import('../CABE_2R_UNC/web/labs/robotics/kinematicsAdv.js');
+  const robWbMod = await import('../CABE_2R_UNC/web/labs/robotics/workbenchAdapter.js');
+  const wbSessMod = await import('../CABE_2R_UNC/web/workbench/session.js');
+  const wbInspMod = await import('../CABE_2R_UNC/web/workbench/inspector.js');
+
+  const prevDoc = globalThis.document;
+  const makeEl = (tag) => {
+    const el = {
+      tagName: tag, className: '', textContent: '', value: '', type: '', hidden: false, disabled: false,
+      style: {}, attrs: {}, children: [], scrollTop: 0, width: 256, height: 256,
+      setAttribute(k, v) { this.attrs[k] = v; },
+      addEventListener() {}, removeEventListener() {},
+      append(...xs) { this.children.push(...xs); },
+      appendChild(x) { this.children.push(x); return x; },
+      replaceChildren(...xs) { this.children = [...xs]; },
+      getContext: () => ({
+        fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '',
+        fillRect() {}, strokeRect() {}, beginPath() {}, arc() {}, moveTo() {}, lineTo() {}, stroke() {}, fill() {}, fillText() {},
+        createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+        putImageData() {},
+        createLinearGradient: () => ({ addColorStop() {} }),
+      }),
+    };
+    return el;
+  };
+  globalThis.document = {
+    createElement: (t) => makeEl(t),
+    createDocumentFragment: () => makeEl('frag'),
+  };
+
+  try {
+    class Vec3 {
+      constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+      set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+      setScalar(s) { this.x = s; this.y = s; this.z = s; return this; }
+    }
+    class Color { setHex() { return this; } }
+    class Geo { constructor() { this.attributes = {}; } setAttribute(k, v) { this.attributes[k] = v; } dispose() {} }
+    class Mat { constructor(o = {}) { Object.assign(this, o); this.color = new Color(); this.emissive = new Color(); } dispose() {} }
+    class Tex { constructor() { this.repeat = { set() {} }; } dispose() {} }
+    class Obj3D {
+      constructor() { this.children = []; this.position = new Vec3(); this.rotation = new Vec3(); this.scale = new Vec3(1, 1, 1); this.userData = {}; this.visible = true; this.parent = null; }
+      add(...os) { for (const o of os) { o.parent = this; this.children.push(o); } }
+      remove(...os) { for (const o of os) { const i = this.children.indexOf(o); if (i >= 0) { this.children.splice(i, 1); o.parent = null; } } }
+    }
+    class Mesh extends Obj3D { constructor(g, m) { super(); this.geometry = g; this.material = m; } }
+    const THREE_M = {
+      SRGBColorSpace: 'srgb', DoubleSide: 2, RepeatWrapping: 1000, Vector3: Vec3, Color, Object3D: Obj3D, Group: Obj3D, Mesh, Line: Mesh,
+      BufferGeometry: Geo, BoxGeometry: Geo, CylinderGeometry: Geo, ConeGeometry: Geo, RingGeometry: Geo, TorusGeometry: Geo,
+      BufferAttribute: class { constructor(a, s) { this.array = a; this.itemSize = s; } },
+      MeshStandardMaterial: Mat, MeshPhysicalMaterial: Mat, MeshBasicMaterial: Mat, LineBasicMaterial: Mat, CanvasTexture: Tex,
+    };
+
+    const robotModel = robModelMod.createIndustrialRobot2R(THREE_M, { profile: perfMod.getProfileConfig('BALANCED') });
+    const motion = new robAdvMod.JointMotionController(0, 90);
+    const pp = new robAdvMod.PickAndPlaceExperiment();
+    const obs = { id: 'obs-1', x: 22, y: 14, radiusCm: 2.6, enabled: false };
+    let L1 = 20, L2 = 20, targetX = 20, targetY = 20, useElbowUp = false, jointLimitsEnabled = true, gripperClosed = false, toolMode = 'gripper';
+    let trajPausedCalls = 0;
+
+    const adapter = robWbMod.createRoboticsWorkbenchAdapter({
+      getModel: () => robotModel,
+      getState: () => ({
+        L1, L2, targetX, targetY, useElbowUp, jointLimitsEnabled, gripperClosed, toolMode, safetyObstacle: obs,
+        aDeg: motion.aDeg, bDeg: motion.bDeg, velA: motion.velA, velB: motion.velB,
+        heldPayloadId: pp.heldPayloadId, completedCount: pp.completedCount, payloadCount: pp.payloads.length,
+        pickActive: pp.active, pickPhase: pp.phase,
+      }),
+      pauseAutoMotion() { trajPausedCalls++; pp.stopAutoCycle(); },
+      syncTargetToFk(x, y) { targetX = x; targetY = y; },
+      setTarget(tx, ty, instant) {
+        targetX = tx; targetY = ty;
+        const ik = robAdvMod.solveIKWithLimits(tx, ty, L1, L2, useElbowUp, jointLimitsEnabled ? robAdvMod.DEFAULT_JOINT_LIMITS : null);
+        if (instant) { motion.aDeg = ik.active.a; motion.bDeg = ik.active.b; motion.velA = 0; motion.velB = 0; }
+        return { ik };
+      },
+      flipElbow(instant) {
+        useElbowUp = !useElbowUp;
+        if (instant) {
+          const ik = robAdvMod.solveIKWithLimits(targetX, targetY, L1, L2, useElbowUp, jointLimitsEnabled ? robAdvMod.DEFAULT_JOINT_LIMITS : null);
+          motion.aDeg = ik.active.a; motion.bDeg = ik.active.b;
+        }
+        return { useElbowUp };
+      },
+      toggleGripper() {
+        pp.stopAutoCycle();
+        gripperClosed = !gripperClosed;
+        const pos = kinMod.fk(motion.aDeg, motion.bDeg, L1, L2);
+        pp.toggleManualGrip(pos.x, pos.y, gripperClosed);
+        robotModel.setGripperClosed(gripperClosed);
+        return { gripperClosed, message: gripperClosed ? 'Cerrada' : 'Abierta' };
+      },
+      togglePickPlace() {
+        if (pp.active) pp.stopAutoCycle();
+        else pp.startAutoCycle();
+        return pp.active;
+      },
+      toggleLimits() { jointLimitsEnabled = !jointLimitsEnabled; return jointLimitsEnabled; },
+      toggleObstacle() { obs.enabled = !obs.enabled; return obs.enabled; },
+      serialize: () => ({ L1, L2, targetX, targetY, useElbowUp, jointLimitsEnabled, gripperClosed, toolMode, obstacleEnabled: obs.enabled, aDeg: motion.aDeg, bDeg: motion.bDeg, heldPayloadId: pp.heldPayloadId, completedCount: pp.completedCount, payloads: pp.payloads.map((p) => ({ ...p })) }),
+      restore(s) {
+        L1 = s.L1; L2 = s.L2; targetX = s.targetX; targetY = s.targetY; useElbowUp = s.useElbowUp; jointLimitsEnabled = s.jointLimitsEnabled;
+        gripperClosed = s.gripperClosed; toolMode = s.toolMode; obs.enabled = s.obstacleEnabled;
+        motion.aDeg = s.aDeg; motion.bDeg = s.bDeg; motion.velA = 0; motion.velB = 0;
+        pp.payloads = s.payloads.map((p) => ({ ...p })); pp.heldPayloadId = s.heldPayloadId; pp.completedCount = s.completedCount; pp.stopAutoCycle();
+        return true;
+      },
+      resetAll() { pp.resetPayloads(); L1 = 20; L2 = 20; targetX = 20; targetY = 20; useElbowUp = false; motion.aDeg = 0; motion.bDeg = 90; gripperClosed = false; },
+    });
+
+    const session = new wbSessMod.WorkbenchSession();
+    adapter.bindSession(session);
+    session.attachAdapter('arm', adapter);
+    const insp = wbInspMod.createWorkbenchInspector(makeEl('div'), session, {
+      renderLabShortcuts: adapter.renderWorkbenchShortcuts,
+    });
+
+    // 1. Verificar posturas (0°, 90°) y (90°, -90°) alcanzan (20, 20) cm ANTES de inspección
+    const baseFrames = JSON.stringify(robotModel.getKinematicFrames());
+    const pDownBefore = kinMod.fk(0, 90, 20, 20);
+    const pUpBefore = kinMod.fk(90, -90, 20, 20);
+    if (Math.hypot(pDownBefore.x - 20, pDownBefore.y - 20) > 1e-6 || Math.hypot(pUpBefore.x - 20, pUpBefore.y - 20) > 1e-6) {
+      throw new Error('Posturas base (0°,90°) y (90°,-90°) deben alcanzar (20,20) cm');
+    }
+
+    // 2. Ejecutar 3 ciclos completos de inspección visual (separar + aislar + recuperar) y verificar 0 deriva en pivotes y FK
+    for (let c = 1; c <= 3; c++) {
+      session.setInspectionFactor('robot.link1', 1.0);
+      session.setInspectionFactor('robot.j2_cover', 1.0);
+      session.setInspectionFactor('robot.gripper', 0.9);
+      session.isolatePart('robot.joint2');
+      robotModel.updateVisuals(0.05, { tipX: 20, tipY: 20 });
+      if (JSON.stringify(robotModel.getKinematicFrames()) !== baseFrames) {
+        throw new Error(`Pivote matemático alterado durante ciclo de inspección ${c}`);
+      }
+      session.recoverView();
+      robotModel.updateVisuals(0.05, { tipX: 20, tipY: 20 });
+      if (JSON.stringify(robotModel.getKinematicFrames()) !== baseFrames) {
+        throw new Error(`Deriva detectada en pivotes tras recoverView() ciclo ${c}`);
+      }
+    }
+    session.commitCommand({ type: 'move_target', x: 20, y: 20, instant: true });
+    const dDownAfter = adapter.getDiagnostics().fk;
+    session.commitCommand({ type: 'flip_elbow', instant: true });
+    const dUpAfter = adapter.getDiagnostics().fk;
+    if (Math.hypot(dDownAfter.x - 20, dDownAfter.y - 20) > 1e-4 || Math.hypot(dUpAfter.x - 20, dUpAfter.y - 20) > 1e-4) {
+      throw new Error(`Posturas tras 3 ciclos deben seguir alcanzando (20,20): ${JSON.stringify({ dDownAfter, dUpAfter })}`);
+    }
+
+    // 3. Extensión completa (40, 0) y objetivo inalcanzable (50, 0)
+    const extRes = session.commitCommand({ type: 'move_target', x: 40, y: 0, instant: true });
+    if (!extRes.ok || extRes.ik.status !== 'singular-max') throw new Error(`Extensión completa (40,0) esperada singular-max: ${JSON.stringify(extRes)}`);
+    const unreachRes = session.commitCommand({ type: 'move_target', x: 50, y: 0, instant: true });
+    if (!unreachRes.ok || unreachRes.code !== 'TARGET_OUT_OF_RANGE' || unreachRes.ik.status !== 'out-max') {
+      throw new Error(`Objetivo (50,0) esperado TARGET_OUT_OF_RANGE / out-max: ${JSON.stringify(unreachRes)}`);
+    }
+
+    // 4. Si la pinza sostiene objeto (Al-01 en 14,16), desmontarla se bloquea con REQUIRES_EMPTY_GRIPPER
+    session.commitCommand({ type: 'move_target', x: 14, y: 16, instant: true });
+    session.commitCommand({ type: 'toggle_gripper' });
+    if (pp.heldPayloadId !== 'Al-01') throw new Error('La pinza debería sostener Al-01 antes de probar gripper_empty');
+    const remWhileHold = session.commitCommand({ type: 'remove_part', partId: 'robot.gripper' });
+    if (remWhileHold.ok || remWhileHold.code !== 'REQUIRES_EMPTY_GRIPPER') {
+      throw new Error(`Desmontar pinza con carga debe devolver REQUIRES_EMPTY_GRIPPER: ${JSON.stringify(remWhileHold)}`);
+    }
+
+    // 5. Depositar carga -> desmontar pieza crítica (pinza) -> bloquea nuevos movimientos con CRITICAL_PART_MISSING
+    session.commitCommand({ type: 'toggle_gripper' }); // soltar Al-01
+    const remGripOk = session.commitCommand({ type: 'remove_part', partId: 'robot.gripper' });
+    if (!remGripOk.ok || remGripOk.code !== 'CRITICAL_PART_REMOVED' || !adapter.isMotionBlocked().blocked) {
+      throw new Error(`Desmontar pinza vacía debe activar bloqueo crítico: ${JSON.stringify(remGripOk)}`);
+    }
+    const blockedMove = session.commitCommand({ type: 'move_target', x: 20, y: 20 });
+    const blockedPP = session.commitCommand({ type: 'start_pick_place' });
+    if (blockedMove.ok || blockedMove.code !== 'CRITICAL_PART_MISSING' || blockedPP.ok || blockedPP.code !== 'CRITICAL_PART_MISSING') {
+      throw new Error('Nuevos movimientos y Pick&Place deben bloquearse mientras falte pieza crítica');
+    }
+
+    // 6. Reinstalar pinza -> valida postura FK, mantiene pausa hasta decisión explícita y permite Pick & Place
+    const rearm = session.commitCommand({ type: 'install_part', partId: 'robot.gripper' });
+    if (!rearm.ok || adapter.isMotionBlocked().blocked || pp.active) {
+      throw new Error('Al rearmar debe desbloquearse y permanecer en pausa hasta decisión explícita');
+    }
+    const ppStart = session.commitCommand({ type: 'start_pick_place' });
+    if (!ppStart.ok || !pp.active) throw new Error('Pick & Place debe arrancar tras rearmar por decisión del usuario');
+    for (let step = 0; step < 300 && pp.active; step++) {
+      const cmd = pp.update(0.05, kinMod.fk(motion.aDeg, motion.bDeg, L1, L2).x, kinMod.fk(motion.aDeg, motion.bDeg, L1, L2).y);
+      if (cmd) {
+        const ikStep = robAdvMod.solveIKWithLimits(cmd.targetX, cmd.targetY, L1, L2, false, robAdvMod.DEFAULT_JOINT_LIMITS);
+        motion.step(ikStep.active.a, ikStep.active.b, 0.05);
+      }
+    }
+    if (pp.completedCount < 1) throw new Error('Pick & Place tras rearme debería completar al menos 1 pieza');
+
+    // Verificar integración Robotics Workbench en holo.html
+    for (const tok of ['createRoboticsWorkbenchAdapter', 'armWorkbenchAdapter', 'getActiveWorkbenchAdapter']) {
+      if (!holoHtml.includes(tok)) throw new Error(`Falta integración Robotics Workbench (${tok}) en holo.html`);
+    }
+
+    insp.dispose();
+    session.dispose();
+    robotModel.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+}
+console.log('[PASS] 32. Entrega 2 Robotics Lab Workbench validada (3 ciclos sin deriva, gripper_empty, bloqueo crítico y Pick & Place)');

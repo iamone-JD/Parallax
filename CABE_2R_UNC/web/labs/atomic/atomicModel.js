@@ -368,4 +368,39 @@ export class AtomicSystemState {
       initial: this.initialSnapshot ? { ...this.initialSnapshot } : null,
     };
   }
+
+  /**
+   * Restaura una instantánea validada de forma atómica (usada por Undo/Redo del Workbench).
+   * Rechaza esquemas desconocidos, valores no finitos o elementos fuera del catálogo IUPAC/NIST.
+   */
+  restore(snap) {
+    if (!snap || snap.schema !== 'parallax.atomic.v2') return false;
+    const z = Number(snap.protons);
+    const n = Number(snap.neutrons);
+    const e = Number(snap.electrons);
+    if (!Number.isInteger(z) || !Number.isInteger(n) || !Number.isInteger(e)) return false;
+    const elem = findElementByZ(z);
+    if (!elem) return false;
+    const minN = z === 1 ? 0 : Math.max(1, z - 2);
+    const maxN = z === 1 ? 2 : z + 4;
+    if (n < minN || n > maxN || e < 0 || e > z + 2) return false;
+
+    this.protons = z;
+    this.neutrons = n;
+    this.electrons = e;
+    this.orbitalId = typeof snap.orbitalId === 'string' && snap.orbitalId.length <= 16
+      ? snap.orbitalId
+      : elem.defaultOrbital;
+    if (snap.initial && typeof snap.initial === 'object' && Number.isInteger(snap.initial.protons)) {
+      this.initialSnapshot = {
+        protons: snap.initial.protons,
+        neutrons: snap.initial.neutrons,
+        electrons: snap.initial.electrons,
+        orbitalId: snap.initial.orbitalId || elem.defaultOrbital,
+      };
+    }
+    this.lastChangeKind = 'RESTORE';
+    this.lastChangeNote = `${elem.name} (${formatIonSymbol(elem.symbol, z - e)}) restaurado`;
+    return true;
+  }
 }

@@ -890,6 +890,7 @@ export function createNetworkLab(THREE, engineCtx = {}) {
       return {
         ...desc,
         installed,
+        visualSliderLabel: 'Separación visual (sin cortar tráfico)',
         properties,
         actions,
       };

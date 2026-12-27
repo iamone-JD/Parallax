@@ -15,6 +15,7 @@ import { computeHydrogenicTransition, getAvailableSpectralLines } from './atomic
 import { createNucleus3D } from './atomic/nucleus.js';
 import { ORBITAL_CATALOG, createElectronDensity3D } from './atomic/electronDensity.js';
 import { getProfileConfig } from '../engine/performance.js';
+import { AssemblyRegistry } from '../workbench/assembly.js';
 
 export const ELEMENTS = ATOMIC_ELEMENTS;
 
@@ -115,10 +116,168 @@ export function createAtomLab(THREE, engineCtx = {}) {
   let controlsContainer = null;
   let rerenderControls = null;
 
+  // Estado del adaptador Parallax Workbench (separación estricta explorar vs construir)
+  const assembly = new AssemblyRegistry();
+  let boundSession = null;
+  let selectedNucleon = null; // { particle: 'proton' | 'neutron', index: number } | null
+  let isolateNucleon = false;
+  let wbPresentation = {
+    selectedPartId: null,
+    isolatedPartId: null,
+    inspectionFactors: {},
+  };
+
   const liveDom = {
     contextBanner: null,
     spectrumNote: null,
   };
+  const wbDom = {
+    spectrumNote: null,
+  };
+
+  function syncAssemblyDescriptors() {
+    const sum = state.getSummary();
+    assembly.setDescriptors([
+      {
+        id: 'atom',
+        parentId: null,
+        label: `Átomo ${sum.name} (${sum.ionSymbol})`,
+        alias: sum.symbol,
+        kind: 'atom',
+        home: { positionM: [0, 0, 0], quaternion: [0, 0, 0, 1] },
+      },
+      {
+        id: 'atom.nucleus',
+        parentId: 'atom',
+        label: `Núcleo (${sum.z} p⁺ + ${sum.neutrons} n⁰)`,
+        alias: 'NUC',
+        kind: 'nucleus',
+        home: { positionM: [0, 0, 0], quaternion: [0, 0, 0, 1] },
+        inspectionOffsetM: [0, 0.04, 0],
+        separableVisual: true,
+      },
+      {
+        id: 'atom.protons',
+        parentId: 'atom.nucleus',
+        label: `Protones (${sum.z} p⁺ · Z=${sum.z})`,
+        alias: 'P+',
+        kind: 'protons',
+        home: { positionM: [0, 0, 0], quaternion: [0, 0, 0, 1] },
+        inspectionOffsetM: [0, 0.03, 0],
+        separableVisual: true,
+      },
+      {
+        id: 'atom.neutrons',
+        parentId: 'atom.nucleus',
+        label: `Neutrones (${sum.neutrons} n⁰ · N=${sum.neutrons})`,
+        alias: 'N0',
+        kind: 'neutrons',
+        home: { positionM: [0, 0, 0], quaternion: [0, 0, 0, 1] },
+        inspectionOffsetM: [0, -0.03, 0],
+        separableVisual: true,
+      },
+      {
+        id: 'atom.cloud',
+        parentId: 'atom',
+        label: `Envoltura electrónica (${sum.electrons} e⁻)`,
+        alias: 'CLOUD',
+        kind: 'cloud',
+        home: { positionM: [0, 0, 0], quaternion: [0, 0, 0, 1] },
+        inspectionOffsetM: [0, 0.06, 0],
+        separableVisual: true,
+      },
+      {
+        id: 'atom.density',
+        parentId: 'atom.cloud',
+        label: `Densidad |ψ|² (${sum.orbitalId})`,
+        alias: 'PSI2',
+        kind: 'density',
+        home: { positionM: [0, 0, 0], quaternion: [0, 0, 0, 1] },
+        inspectionOffsetM: [0, 0.06, 0],
+        separableVisual: true,
+      },
+      {
+        id: 'atom.isosurface',
+        parentId: 'atom.cloud',
+        label: 'Isosuperficies Fresnel',
+        alias: 'ISO',
+        kind: 'isosurface',
+        home: { positionM: [0, 0, 0], quaternion: [0, 0, 0, 1] },
+      },
+      {
+        id: 'atom.clip_z',
+        parentId: 'atom.cloud',
+        label: 'Sección corte transversal Z',
+        alias: 'CLIPZ',
+        kind: 'clip_z',
+        home: { positionM: [0, 0, 0], quaternion: [0, 0, 0, 1] },
+      },
+      {
+        id: 'atom.bohr',
+        parentId: 'atom.cloud',
+        label: 'Capas Bohr (pedagógico)',
+        alias: 'BOHR',
+        kind: 'bohr',
+        home: { positionM: [0, 0, 0], quaternion: [0, 0, 0, 1] },
+      },
+    ]);
+  }
+
+  function applyWorkbenchPresentation() {
+    const factors = wbPresentation.inspectionFactors || {};
+    if (boundSession) {
+      let maxExp = 0;
+      for (const k of ['atom.nucleus', 'atom.protons', 'atom.neutrons', 'atom.cloud', 'atom.density']) {
+        const v = Number(factors[k]) || 0;
+        if (v > maxExp) maxExp = v;
+      }
+      targetExplode = Math.max(0, Math.min(1, maxExp));
+      // Mantener sincronía inmediata en pruebas deterministas sin deriva
+      curExplode = targetExplode;
+    }
+
+    const isoId = wbPresentation.isolatedPartId;
+    const isolatedIds = isoId ? assembly.getSubtreeIds(isoId) : null;
+
+    if (!isolatedIds) {
+      if (boundSession) isolation = 'all';
+      nucleus3D.setParticleVisibility({ protonAlpha: 1.0, neutronAlpha: 1.0 });
+      density3D.setOptions({ pointsOpacityMul: 1.0, isoOpacityMul: 1.0 });
+    } else {
+      const wantNucleus = isolatedIds.has('atom.nucleus') || isolatedIds.has('atom.protons') || isolatedIds.has('atom.neutrons');
+      const wantCloud = isolatedIds.has('atom.cloud') || isolatedIds.has('atom.density') || isolatedIds.has('atom.isosurface') || isolatedIds.has('atom.bohr');
+      if (wantNucleus && !wantCloud) isolation = 'nucleus';
+      else if (wantCloud && !wantNucleus) isolation = 'cloud';
+      else isolation = 'all';
+
+      const wantProtons = isolatedIds.has('atom.protons');
+      const wantNeutrons = isolatedIds.has('atom.neutrons');
+      nucleus3D.setParticleVisibility({
+        protonAlpha: (!wantNucleus || wantProtons) ? 1.0 : 0.14,
+        neutronAlpha: (!wantNucleus || wantNeutrons) ? 1.0 : 0.14,
+      });
+
+      const wantPoints = isolatedIds.has('atom.density') || isolatedIds.has('atom.cloud');
+      const wantIso = isolatedIds.has('atom.isosurface') || isolatedIds.has('atom.cloud');
+      density3D.setOptions({
+        pointsOpacityMul: (!wantCloud || wantPoints) ? 1.0 : 0.10,
+        isoOpacityMul: (!wantCloud || wantIso) ? 1.0 : 0.10,
+      });
+    }
+
+    const selId = wbPresentation.selectedPartId;
+    nucleus3D.setHighlight(selId === 'atom.nucleus' || selId === 'atom.protons' || selId === 'atom.neutrons');
+    nucleus3D.setInstanceFocus(selectedNucleon, isolateNucleon);
+    density3D.setOptions({
+      highlight: selId === 'atom.cloud' || selId === 'atom.density' || selId === 'atom.isosurface',
+      explode: curExplode,
+      clipEnabled,
+      clipZ,
+      showPhase,
+      showIsosurface,
+    });
+    nucleus3D.update(0, curExplode);
+  }
 
   function clearBohrGroup() {
     while (bohrGroup.children.length > 0) {
@@ -201,7 +360,9 @@ export function createAtomLab(THREE, engineCtx = {}) {
 
     excitedN = Math.max(1, sum.maxN);
     bohrGroup.visible = viewMode === 'bohr';
-    density3D.group.visible = viewMode === 'quantum';
+    density3D.group.visible = viewMode === 'quantum' && sum.electrons > 0;
+    syncAssemblyDescriptors();
+    applyWorkbenchPresentation();
   }
 
   function spawnPhotonWave(tr) {
@@ -230,9 +391,9 @@ export function createAtomLab(THREE, engineCtx = {}) {
       text: `${verb} · ${line.label} · ΔE=${line.deltaEv} eV · λ=${line.wavelengthNm} nm (${line.region})`,
       kind: line.type === 'absorption' ? 'warn' : 'ok',
     };
-    if (liveDom.spectrumNote) {
-      liveDom.spectrumNote.textContent = `${line.label} · ΔE = ${line.deltaEv} eV · λ = ${line.wavelengthNm} nm · ${line.regionLabel}\nFuente: ${line.modelLabel}`;
-    }
+    const specMsg = `${line.label} · ΔE = ${line.deltaEv} eV · λ = ${line.wavelengthNm} nm · ${line.regionLabel}\nFuente: ${line.modelLabel}`;
+    if (liveDom.spectrumNote) liveDom.spectrumNote.textContent = specMsg;
+    if (wbDom.spectrumNote) wbDom.spectrumNote.textContent = specMsg;
   }
 
   function triggerHydrogenicStep(nextN) {
@@ -288,10 +449,16 @@ export function createAtomLab(THREE, engineCtx = {}) {
 
   function resetLab() {
     targetExplode = 0;
+    curExplode = 0;
     targetNuclearZoom = 0;
+    curNuclearZoom = 0;
     isolation = 'all';
     clipEnabled = false;
     clipZ = 0;
+    showPhase = true;
+    showIsosurface = true;
+    selectedNucleon = null;
+    isolateNucleon = false;
     state.reconstructInitial();
     lastTransition = null;
     const sum = state.getSummary();
@@ -299,6 +466,485 @@ export function createAtomLab(THREE, engineCtx = {}) {
     rebuildVisuals();
     if (rerenderControls) rerenderControls();
   }
+
+  // --- Adaptador oficial Parallax Workbench (autoridad científica: atomicModel.js) ---
+  const wbAdapter = {
+    bindSession(session) {
+      boundSession = session || null;
+      if (!boundSession) {
+        wbDom.spectrumNote = null;
+        wbPresentation = { selectedPartId: null, isolatedPartId: null, inspectionFactors: {} };
+        selectedNucleon = null;
+        isolateNucleon = false;
+        applyWorkbenchPresentation();
+      } else {
+        syncAssemblyDescriptors();
+        applyWorkbenchPresentation();
+      }
+    },
+
+    listParts() {
+      syncAssemblyDescriptors();
+      const sum = state.getSummary();
+      return assembly.list().map((p) => {
+        let statusTag = '';
+        if (p.id === 'atom') statusTag = sum.charge === 0 ? 'NEUTRO' : sum.ionSymbol;
+        else if (p.id === 'atom.protons') statusTag = `Z=${sum.z}`;
+        else if (p.id === 'atom.neutrons') statusTag = `N=${sum.neutrons}`;
+        else if (p.id === 'atom.cloud' || p.id === 'atom.density') {
+          statusTag = sum.electrons > 0 ? `${sum.electrons} e⁻` : 'SIN NUBE';
+        } else if (p.id === 'atom.isosurface') statusTag = showIsosurface ? 'ON' : 'OFF';
+        else if (p.id === 'atom.clip_z') statusTag = clipEnabled ? `Z=${(clipZ * 100).toFixed(0)}cm` : 'OFF';
+        else if (p.id === 'atom.bohr') statusTag = viewMode === 'bohr' ? 'ACTIVO' : 'OPCIONAL';
+        return { ...p, statusTag };
+      });
+    },
+
+    inspect(partId) {
+      syncAssemblyDescriptors();
+      const desc = assembly.get(partId);
+      if (!desc) return null;
+      const sum = state.getSummary();
+      const properties = [];
+      const actions = [];
+
+      if (desc.id === 'atom') {
+        properties.push(['Elemento (IUPAC 2021)', `${sum.name} (${sum.symbol}) · Z=${sum.z}`]);
+        properties.push(['Isótopo / Masa ref.', `${sum.isotopeLabel} (A=${sum.massNumber}) · ${sum.atomicWeightU} u`]);
+        properties.push(['Composición', `${sum.z} p⁺ · ${sum.neutrons} n⁰ · ${sum.electrons} e⁻`]);
+        properties.push(['Carga eléctrica', sum.chargeText]);
+        properties.push(['Configuración', sum.configNotation]);
+        properties.push(['IE₁ (NIST)', `${sum.ionizationEv[0]} eV`]);
+        properties.push(['Escalas reales', `r_átomo ≈ ${sum.atomicRadiusPm} pm · r_núcleo ≈ ${sum.nuclearRadiusFm} fm (ampliado ×10⁵)`]);
+        actions.push({
+          label: 'e⁻ −1 (Ionizar +)',
+          command: { type: 'change_electrons', delta: -1 },
+          disabled: sum.electrons <= 0,
+        });
+        actions.push({
+          label: 'e⁻ +1 (Añadir e⁻)',
+          command: { type: 'change_electrons', delta: 1 },
+          disabled: sum.electrons >= sum.z + 2,
+        });
+      } else if (desc.id === 'atom.nucleus') {
+        properties.push(['Nucleones', `${sum.z} protones + ${sum.neutrons} neutrones (A=${sum.massNumber})`]);
+        properties.push(['Isótopo', `${sum.isotopeLabel} · ${sum.isotopeNote}`]);
+        properties.push(['Radio nuclear real', `≈ ${sum.nuclearRadiusFm} fm (ampliado ×10⁵ para inspección)`]);
+        properties.push(['Nota didáctica', 'Separar nucleones es herramienta visual de conteo, no reacción nuclear.']);
+        actions.push({
+          label: targetNuclearZoom > 0.5 ? 'Escala atómica' : 'Zoom núcleo (visual)',
+          pressed: targetNuclearZoom > 0.5,
+          onVisualAction: () => {
+            targetNuclearZoom = targetNuclearZoom > 0.5 ? 0 : 1;
+            curNuclearZoom = targetNuclearZoom;
+            if (boundSession) {
+              boundSession.notifyFeedback('info', 'VISUAL_ZOOM', targetNuclearZoom > 0.5 ? 'Zoom multiescala nuclear activo (solo vista).' : 'Escala atómica restaurada.');
+            }
+          },
+        });
+        const curF = wbPresentation.inspectionFactors[desc.id] || 0;
+        actions.push({
+          label: curF > 0.5 ? 'Recomponer núcleo' : 'Explosión didáctica',
+          visualFactor: curF > 0.5 ? 0 : 1,
+          pressed: curF > 0.5,
+        });
+      } else if (desc.id === 'atom.protons') {
+        properties.push(['Número atómico (Z)', `${sum.z} protones (${sum.name})`]);
+        properties.push(['Efecto de cambiar p⁺', 'Cambia identidad elemental (constructor didáctico, no fisión/fusión).']);
+        if (selectedNucleon && selectedNucleon.particle === 'proton') {
+          properties.push(['Instancia enfocada', `Protón #${selectedNucleon.index + 1} de ${sum.z}`]);
+          actions.push({
+            label: isolateNucleon ? 'Mostrar todo el núcleo' : `Aislar p⁺ #${selectedNucleon.index + 1}`,
+            pressed: isolateNucleon,
+            onVisualAction: () => {
+              isolateNucleon = !isolateNucleon;
+              applyWorkbenchPresentation();
+              if (boundSession) boundSession.emit();
+            },
+          });
+        }
+        actions.push({ label: 'p⁺ −1 (Z anterior)', command: { type: 'step_protons', direction: -1 } });
+        actions.push({ label: 'p⁺ +1 (Z siguiente)', command: { type: 'step_protons', direction: 1 } });
+      } else if (desc.id === 'atom.neutrons') {
+        properties.push(['Neutrones (N)', `${sum.neutrons} · Número másico A=${sum.massNumber}`]);
+        properties.push(['Isótopo activo', `${sum.isotopeLabel} · ${sum.isotopeNote}`]);
+        if (selectedNucleon && selectedNucleon.particle === 'neutron') {
+          properties.push(['Instancia enfocada', `Neutrón #${selectedNucleon.index + 1} de ${sum.neutrons}`]);
+          actions.push({
+            label: isolateNucleon ? 'Mostrar todo el núcleo' : `Aislar n⁰ #${selectedNucleon.index + 1}`,
+            pressed: isolateNucleon,
+            onVisualAction: () => {
+              isolateNucleon = !isolateNucleon;
+              applyWorkbenchPresentation();
+              if (boundSession) boundSession.emit();
+            },
+          });
+        }
+        actions.push({ label: 'n⁰ −1 (Isótopo)', command: { type: 'change_neutrons', delta: -1 } });
+        actions.push({ label: 'n⁰ +1 (Isótopo)', command: { type: 'change_neutrons', delta: 1 } });
+      } else if (desc.id === 'atom.cloud' || desc.id === 'atom.density') {
+        const orb = ORBITAL_CATALOG[sum.orbitalId] || ORBITAL_CATALOG['1s'];
+        properties.push(['Electrones ligados', sum.electrons > 0 ? `${sum.electrons} e⁻ (${sum.chargeText})` : '0 e⁻ (núcleo desnudo, sin nube ligada)']);
+        properties.push(['Configuración', sum.configNotation]);
+        properties.push(['Orbital mostrado', orb.label]);
+        properties.push(['Modelo', viewMode === 'quantum' ? 'Densidad |ψ|² (sprites GLSL)' : 'Capas Bohr (pedagógico)']);
+        properties.push(['Radio atómico real', `≈ ${sum.atomicRadiusPm} pm (escala representativa)`]);
+        actions.push({
+          label: 'e⁻ −1 (Ionizar +)',
+          command: { type: 'change_electrons', delta: -1 },
+          disabled: sum.electrons <= 0,
+        });
+        actions.push({
+          label: 'e⁻ +1 (Añadir e⁻)',
+          command: { type: 'change_electrons', delta: 1 },
+          disabled: sum.electrons >= sum.z + 2,
+        });
+        actions.push({
+          label: showPhase ? 'Fase ψ (+/-): ON' : 'Fase ψ (+/-): OFF',
+          pressed: showPhase,
+          onVisualAction: () => {
+            showPhase = !showPhase;
+            density3D.setOptions({ showPhase });
+            if (boundSession) boundSession.notifyFeedback('info', 'VISUAL_PHASE', `Coloración de fase ψ ${showPhase ? 'activada' : 'desactivada'} (solo vista).`);
+          },
+        });
+        const curF = wbPresentation.inspectionFactors[desc.id] || 0;
+        actions.push({
+          label: curF > 0.5 ? 'Recomponer nube' : 'Separar nube (visual)',
+          visualFactor: curF > 0.5 ? 0 : 1,
+          pressed: curF > 0.5,
+        });
+      } else if (desc.id === 'atom.isosurface') {
+        properties.push(['Estado', showIsosurface ? 'Visible (Fresnel GLSL)' : 'Oculta']);
+        properties.push(['Perfil gráfico', activeProfile.id === 'LITE' ? 'LITE (desactivada por presupuesto)' : activeProfile.id]);
+        actions.push({
+          label: showIsosurface ? 'Ocultar isosuperficie' : 'Mostrar isosuperficie',
+          pressed: showIsosurface,
+          onVisualAction: () => {
+            showIsosurface = !showIsosurface;
+            density3D.setOptions({ showIsosurface });
+            if (boundSession) boundSession.notifyFeedback('info', 'VISUAL_ISO', `Isosuperficies ${showIsosurface ? 'visibles' : 'ocultas'} (no altera composición).`);
+          },
+        });
+      } else if (desc.id === 'atom.clip_z') {
+        properties.push(['Sección transversal', clipEnabled ? `Activa en Z = ${(clipZ * 100).toFixed(1)} cm` : 'Desactivada']);
+        properties.push(['Efecto científico', 'Ninguno (corte puramente visual; Recuperar vista lo restaura).']);
+        actions.push({
+          label: clipEnabled ? 'Desactivar corte Z' : 'Activar corte Z',
+          pressed: clipEnabled,
+          onVisualAction: () => {
+            clipEnabled = !clipEnabled;
+            density3D.setOptions({ clipEnabled, clipZ });
+            if (boundSession) boundSession.notifyFeedback('info', 'VISUAL_CLIP', clipEnabled ? 'Corte transversal Z activo (solo vista).' : 'Corte transversal Z desactivado.');
+          },
+        });
+        actions.push({
+          label: 'Centrar corte (Z=0)',
+          onVisualAction: () => {
+            clipEnabled = true;
+            clipZ = 0;
+            density3D.setOptions({ clipEnabled, clipZ });
+            if (boundSession) boundSession.notifyFeedback('info', 'VISUAL_CLIP', 'Plano de corte centrado en Z = 0 cm.');
+          },
+        });
+        actions.push({
+          label: 'Corte Z = −4 cm',
+          onVisualAction: () => {
+            clipEnabled = true;
+            clipZ = -0.04;
+            density3D.setOptions({ clipEnabled, clipZ });
+            if (boundSession) boundSession.notifyFeedback('info', 'VISUAL_CLIP', 'Plano de corte movido a Z = −4.0 cm (solo vista).');
+          },
+        });
+        actions.push({
+          label: 'Corte Z = +4 cm',
+          onVisualAction: () => {
+            clipEnabled = true;
+            clipZ = 0.04;
+            density3D.setOptions({ clipEnabled, clipZ });
+            if (boundSession) boundSession.notifyFeedback('info', 'VISUAL_CLIP', 'Plano de corte movido a Z = +4.0 cm (solo vista).');
+          },
+        });
+      } else if (desc.id === 'atom.bohr') {
+        properties.push(['Representación activa', viewMode === 'bohr' ? 'Bohr (pedagógico)' : 'Densidad cuántica |ψ|²']);
+        properties.push(['Regla científica', 'Cambiar de vista jamás genera fotones ni modifica Z, N o e⁻.']);
+        actions.push({
+          label: viewMode === 'bohr' ? 'Cambiar a Densidad |ψ|²' : 'Cambiar a Bohr (pedagógico)',
+          pressed: viewMode === 'bohr',
+          onVisualAction: () => {
+            viewMode = viewMode === 'bohr' ? 'quantum' : 'bohr';
+            bohrGroup.visible = viewMode === 'bohr';
+            density3D.group.visible = viewMode === 'quantum' && state.electrons > 0;
+            if (boundSession) {
+              boundSession.notifyFeedback('info', 'VISUAL_MODE', `Vista cambiada a ${viewMode === 'bohr' ? 'Bohr pedagógico' : 'Densidad cuántica |ψ|²'} sin generar eventos científicos.`);
+            }
+          },
+        });
+      }
+
+      return {
+        ...desc,
+        installed: true,
+        visualSliderLabel: 'Separación visual (sin alterar Z/N/e⁻)',
+        properties,
+        actions,
+      };
+    },
+
+    preview(presentation = {}) {
+      wbPresentation = {
+        selectedPartId: presentation.selectedPartId ?? wbPresentation.selectedPartId,
+        isolatedPartId: presentation.isolatedPartId !== undefined ? presentation.isolatedPartId : wbPresentation.isolatedPartId,
+        inspectionFactors: presentation.inspectionFactors ? { ...presentation.inspectionFactors } : wbPresentation.inspectionFactors,
+      };
+      applyWorkbenchPresentation();
+    },
+
+    recoverVisuals() {
+      clipEnabled = false;
+      clipZ = 0;
+      targetNuclearZoom = 0;
+      curNuclearZoom = 0;
+      targetExplode = 0;
+      curExplode = 0;
+      isolation = 'all';
+      showPhase = true;
+      showIsosurface = true;
+      selectedNucleon = null;
+      isolateNucleon = false;
+      wbPresentation.isolatedPartId = null;
+      wbPresentation.inspectionFactors = {};
+      applyWorkbenchPresentation();
+    },
+
+    cancelPreview() {
+      return false;
+    },
+
+    commit(command) {
+      if (!command || typeof command !== 'object') {
+        return { ok: false, code: 'INVALID_COMMAND', message: 'Comando atómico inválido.' };
+      }
+
+      if (command.type === 'select_element') {
+        const s = state.selectElement(command.symbol, { recordUndo: false });
+        lastTransition = null;
+        selectedNucleon = null;
+        isolateNucleon = false;
+        lastEvent = { text: `${s.name.toUpperCase()} (${s.isotopeLabel}) · ${s.orbitalId}`, kind: 'ok' };
+        rebuildVisuals();
+        return { ok: true, code: 'ELEMENT_SELECTED', message: `${s.name} (${s.isotopeLabel}) neutro cargado.` };
+      }
+
+      if (command.type === 'change_electrons') {
+        const r = state.changeElectrons(Number(command.delta) || 0);
+        if (!r.ok) {
+          return { ok: false, code: 'ELECTRON_LIMIT', noop: true, message: 'Límite de ionización alcanzado para este elemento.' };
+        }
+        lastTransition = null;
+        lastEvent = { text: r.summary.lastChangeNote.toUpperCase(), kind: r.summary.charge === 0 ? 'ok' : 'warn' };
+        rebuildVisuals();
+        return { ok: true, code: 'IONIZED', message: r.summary.lastChangeNote };
+      }
+
+      if (command.type === 'change_neutrons') {
+        const r = state.changeNeutrons(Number(command.delta) || 0);
+        if (!r.ok) {
+          return { ok: false, code: 'NEUTRON_LIMIT', noop: true, message: 'Límite de neutrones del catálogo alcanzado.' };
+        }
+        selectedNucleon = null;
+        isolateNucleon = false;
+        lastEvent = { text: r.summary.lastChangeNote.toUpperCase(), kind: 'ok' };
+        rebuildVisuals();
+        return { ok: true, code: 'ISOTOPE_CHANGED', message: r.summary.lastChangeNote };
+      }
+
+      if (command.type === 'step_protons') {
+        const r = state.stepProtons(Number(command.direction) || 0);
+        if (!r.ok) {
+          return { ok: false, code: 'PROTON_LIMIT', noop: true, message: 'Límite del catálogo IUPAC/NIST alcanzado.' };
+        }
+        lastTransition = null;
+        selectedNucleon = null;
+        isolateNucleon = false;
+        lastEvent = { text: r.summary.lastChangeNote, kind: 'warn' };
+        rebuildVisuals();
+        return { ok: true, code: 'ELEMENT_CONSTRUCTOR', message: r.summary.lastChangeNote };
+      }
+
+      if (command.type === 'set_orbital') {
+        if (!ORBITAL_CATALOG[command.orbitalId]) {
+          return { ok: false, code: 'UNKNOWN_ORBITAL', message: 'Orbital no reconocido.' };
+        }
+        if (state.orbitalId === command.orbitalId) {
+          return { ok: false, code: 'NOOP', noop: true, message: `Orbital ${command.orbitalId} ya activo.` };
+        }
+        state.setOrbital(command.orbitalId);
+        density3D.rebuild(command.orbitalId, state.electrons, state.protons * 37);
+        applyWorkbenchPresentation();
+        return { ok: true, code: 'ORBITAL_CHANGED', message: `Orbital ${command.orbitalId} seleccionado.` };
+      }
+
+      if (command.type === 'emit_spectral_line') {
+        const sum = state.getSummary();
+        const avail = getAvailableSpectralLines(sum);
+        if (sum.electrons <= 0 || avail.lines.length === 0) {
+          return {
+            ok: false,
+            code: 'NO_SPECTRAL_LINE',
+            recordHistory: false,
+            message: 'Dato espectral no disponible: el ion no tiene electrones ligados o sin línea tabulada.',
+          };
+        }
+        const line = command.label
+          ? avail.lines.find((l) => l.label === command.label)
+          : (avail.lines.find((l) => l.visible) || avail.lines[0]);
+        if (!line) {
+          return { ok: false, code: 'LINE_NOT_AVAILABLE', recordHistory: false, message: 'Línea espectral no disponible para esta especie.' };
+        }
+        triggerSpectralLine(line);
+        return {
+          ok: true,
+          code: 'PHOTON_EMITTED',
+          recordHistory: false,
+          message: `${line.label}: ΔE=${line.deltaEv} eV · λ=${line.wavelengthNm} nm (${line.region}).`,
+          line,
+        };
+      }
+
+      return { ok: false, code: 'UNSUPPORTED_COMMAND', message: `Comando no soportado: ${command.type}` };
+    },
+
+    snapshot() {
+      return {
+        schema: 'parallax.workbench.atom.v1',
+        atomic: state.serialize(),
+      };
+    },
+
+    restore(snap) {
+      if (!snap || snap.schema !== 'parallax.workbench.atom.v1' || !snap.atomic) return false;
+      if (!state.restore(snap.atomic)) return false;
+      lastTransition = null;
+      selectedNucleon = null;
+      isolateNucleon = false;
+      const sum = state.getSummary();
+      lastEvent = { text: `${sum.name.toUpperCase()} (${sum.ionSymbol}) RESTAURADO`, kind: 'ok' };
+      rebuildVisuals();
+      return true;
+    },
+
+    reset() {
+      resetLab();
+    },
+
+    getScientificState() {
+      const sum = state.getSummary();
+      return {
+        ...sum,
+        viewMode,
+        clipEnabled,
+        clipZ,
+        showPhase,
+        showIsosurface,
+        curExplode,
+        targetExplode,
+        curNuclearZoom,
+        photonCount: photons.length,
+        hasBoundCloud: density3D.group.visible && sum.electrons > 0,
+        lastTransition,
+      };
+    },
+
+    renderWorkbenchShortcuts(frag, mkTitle, mkBtn) {
+      const sum = state.getSummary();
+      const availSpec = getAvailableSpectralLines(sum);
+
+      frag.appendChild(mkTitle('Elementos IUPAC / NIST (9)'));
+      const elChips = document.createElement('div');
+      elChips.className = 'lab-chips';
+      for (const el of ATOMIC_ELEMENTS) {
+        elChips.appendChild(mkBtn(`${el.symbol} ${el.z}`, () => {
+          if (boundSession) boundSession.commitCommand({ type: 'select_element', symbol: el.symbol });
+        }, el.z === sum.z));
+      }
+      frag.appendChild(elChips);
+
+      frag.appendChild(mkTitle('Explorar (visual) vs Construir'));
+      const mixGrid = document.createElement('div');
+      mixGrid.className = 'btn-grid';
+      mixGrid.append(
+        mkBtn('e⁻ −1 (Ionizar +)', () => boundSession && boundSession.commitCommand({ type: 'change_electrons', delta: -1 }), null, sum.electrons <= 0),
+        mkBtn('e⁻ +1 (Añadir e⁻)', () => boundSession && boundSession.commitCommand({ type: 'change_electrons', delta: 1 }), null, sum.electrons >= sum.z + 2),
+        mkBtn(viewMode === 'quantum' ? 'Vista: Cuántica' : 'Vista: Bohr', () => {
+          viewMode = viewMode === 'quantum' ? 'bohr' : 'quantum';
+          bohrGroup.visible = viewMode === 'bohr';
+          density3D.group.visible = viewMode === 'quantum' && state.electrons > 0;
+          if (boundSession) boundSession.notifyFeedback('info', 'VISUAL_MODE', `Representación ${viewMode === 'bohr' ? 'Bohr pedagógico' : 'Cuántica |ψ|²'} activa (0 eventos científicos).`);
+        }, viewMode === 'bohr'),
+        mkBtn(clipEnabled ? 'Corte Z: ON' : 'Corte Z: OFF', () => {
+          clipEnabled = !clipEnabled;
+          density3D.setOptions({ clipEnabled, clipZ });
+          if (boundSession) boundSession.notifyFeedback('info', 'VISUAL_CLIP', clipEnabled ? 'Corte transversal Z activo.' : 'Corte transversal Z desactivado.');
+        }, clipEnabled),
+      );
+      frag.appendChild(mixGrid);
+
+      if (viewMode === 'quantum') {
+        const orbSel = document.createElement('select');
+        orbSel.className = 'ost-select';
+        orbSel.setAttribute('aria-label', 'Selector de orbital cuántico en Workbench');
+        for (const orb of Object.values(ORBITAL_CATALOG)) {
+          const opt = document.createElement('option');
+          opt.value = orb.id;
+          opt.textContent = orb.label;
+          opt.selected = orb.id === sum.orbitalId;
+          orbSel.appendChild(opt);
+        }
+        orbSel.onchange = () => {
+          if (boundSession) boundSession.commitCommand({ type: 'set_orbital', orbitalId: orbSel.value });
+        };
+        frag.appendChild(orbSel);
+      }
+
+      frag.appendChild(mkTitle('Espectroscopía (ΔE = hν)'));
+      const specBox = document.createElement('div');
+      specBox.className = 'net-card';
+      const specModel = document.createElement('div');
+      specModel.className = 'net-msg';
+      specModel.textContent = availSpec.modelLabel;
+      specBox.appendChild(specModel);
+
+      if (sum.electrons > 0 && availSpec.lines.length > 0) {
+        const lineGrid = document.createElement('div');
+        lineGrid.className = 'btn-grid';
+        for (const ln of availSpec.lines) {
+          const b = mkBtn(`${ln.label} · ${ln.wavelengthNm} nm`, () => {
+            if (boundSession) boundSession.commitCommand({ type: 'emit_spectral_line', label: ln.label });
+          });
+          b.style.borderLeft = `3px solid ${ln.cssColor}`;
+          lineGrid.appendChild(b);
+        }
+        specBox.appendChild(lineGrid);
+      }
+
+      const specPre = document.createElement('pre');
+      specPre.className = 'net-headers';
+      specPre.textContent = sum.electrons <= 0
+        ? 'Dato espectral no disponible: ion sin electrones ligados (núcleo desnudo).'
+        : (lastTransition
+          ? `${lastTransition.label} · ΔE = ${lastTransition.deltaEv} eV · λ = ${lastTransition.wavelengthNm} nm\nBanda: ${lastTransition.regionLabel}`
+          : 'Selecciona una transición válida para observar el fotón (UV / Visible / IR).');
+      wbDom.spectrumNote = specPre;
+      specBox.appendChild(specPre);
+      frag.appendChild(specBox);
+    },
+
+    dispose() {
+      boundSession = null;
+      wbDom.spectrumNote = null;
+    },
+  };
 
   rebuildVisuals();
 
@@ -312,6 +958,8 @@ export function createAtomLab(THREE, engineCtx = {}) {
 
     init() { return this; },
     mount() { rebuildVisuals(); },
+    getWorkbenchAdapter() { return wbAdapter; },
+    cancelActiveGesture() { return false; },
 
     handleInteraction(ev = {}) {
       if (ev.type === 'pointerdown' && ev.raycaster) return this.onPointerDown(ev.raycaster, ev.isPrimary !== false);
@@ -355,12 +1003,27 @@ export function createAtomLab(THREE, engineCtx = {}) {
 
     onPointerDown(raycaster, isPrimary = true) {
       if (!isPrimary) return { handled: true, captured: false };
+      if (boundSession) {
+        const instMeshes = nucleus3D.getInteractiveInstancedMeshes();
+        const instHits = raycaster.intersectObjects(instMeshes, false);
+        if (instHits.length > 0 && instHits[0].instanceId !== undefined) {
+          const particle = instHits[0].object.userData.particle === 'neutron' ? 'neutron' : 'proton';
+          selectedNucleon = { particle, index: instHits[0].instanceId };
+          isolateNucleon = false;
+          nucleus3D.setInstanceFocus(selectedNucleon, false);
+          updateContextualHover('nucleus');
+          boundSession.selectPart(particle === 'neutron' ? 'atom.neutrons' : 'atom.protons');
+          return { handled: true, captured: false };
+        }
+      }
       if (raycaster.intersectObject(nucleus3D.hitMesh, false).length > 0) {
         updateContextualHover('nucleus');
+        if (boundSession) boundSession.selectPart('atom.nucleus');
         return { handled: true, captured: false };
       }
       if (state.electrons > 0 && raycaster.intersectObject(density3D.hitMesh, false).length > 0) {
         updateContextualHover('cloud');
+        if (boundSession) boundSession.selectPart('atom.density');
         return { handled: true, captured: false };
       }
       return { handled: false, captured: false };
@@ -425,7 +1088,8 @@ export function createAtomLab(THREE, engineCtx = {}) {
       nucleus3D.update(elapsed, curExplode);
 
       const exciteFactor = 1.0 + Math.max(0, excitedN - Math.max(1, state.getSummary().maxN)) * 0.18;
-      density3D.group.visible = viewMode === 'quantum' && state.electrons > 0;
+      const isolatingBohr = wbPresentation.isolatedPartId === 'atom.bohr';
+      density3D.group.visible = !isolatingBohr && viewMode === 'quantum' && state.electrons > 0;
       density3D.setOptions({
         opacity: cloudOpacity,
         explode: curExplode,
@@ -437,8 +1101,8 @@ export function createAtomLab(THREE, engineCtx = {}) {
       });
       density3D.update(dt, elapsed, speedMul, CENTER.z);
 
-      // Actualizar modo Bohr pedagógico cuando esté activo
-      bohrGroup.visible = viewMode === 'bohr';
+      // Actualizar modo Bohr pedagógico cuando esté activo o aislado en Workbench
+      bohrGroup.visible = viewMode === 'bohr' || isolatingBohr;
       if (bohrGroup.visible) {
         bohrCoreMat.opacity = cloudOpacity * 0.92;
         bohrValenceMat.opacity = cloudOpacity * 0.96;
@@ -805,6 +1469,7 @@ export function createAtomLab(THREE, engineCtx = {}) {
     },
 
     dispose() {
+      wbAdapter.dispose();
       clearBohrGroup();
       clearPhotons();
       nucleus3D.dispose();

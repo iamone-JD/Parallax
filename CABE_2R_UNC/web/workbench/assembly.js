@@ -52,6 +52,7 @@ export function normalizePartDescriptor(raw) {
     inspectable: raw.inspectable !== false,
     separableVisual: Boolean(raw.separableVisual),
     removableFunctional: Boolean(raw.removableFunctional),
+    critical: Boolean(raw.critical),
   };
 }
 

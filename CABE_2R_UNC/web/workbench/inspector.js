@@ -199,7 +199,7 @@ export function createWorkbenchInspector(container, session, opts = {}) {
         const head = document.createElement('div');
         head.className = 'slider-head';
         const lbl = document.createElement('label');
-        lbl.textContent = 'Separación visual (sin cortar tráfico)';
+        lbl.textContent = details.visualSliderLabel || 'Separación visual (solo inspección)';
         const val = document.createElement('strong');
         val.textContent = `${Math.round(curFactor * 100)}%`;
         head.append(lbl, val);
@@ -234,6 +234,8 @@ export function createWorkbenchInspector(container, session, opts = {}) {
           actGrid.appendChild(mkBtn(act.label, () => {
             if (act.visualFactor !== undefined) {
               session.setInspectionFactor(details.id, act.visualFactor);
+            } else if (typeof act.onVisualAction === 'function') {
+              act.onVisualAction();
             } else if (act.command) {
               session.commitCommand(act.command);
             }

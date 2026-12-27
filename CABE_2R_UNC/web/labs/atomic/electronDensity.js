@@ -249,6 +249,8 @@ export function createElectronDensity3D(THREE, profile) {
   let clipEnabled = false;
   let clipZ = 0.0;
   let curOpacity = 1.0;
+  let pointsOpacityMul = 1.0;
+  let isoOpacityMul = 1.0;
   let highlightAmount = 0.0;
   let exciteScale = 1.0;
   let explodeAmount = 0.0;
@@ -402,7 +404,7 @@ export function createElectronDensity3D(THREE, profile) {
       pointsMat.uniforms.uTime.value = elapsed;
       pointsMat.uniforms.uExplode.value = explodeAmount;
       pointsMat.uniforms.uExciteScale.value = exciteScale;
-      pointsMat.uniforms.uOpacity.value = curOpacity;
+      pointsMat.uniforms.uOpacity.value = curOpacity * pointsOpacityMul;
       pointsMat.uniforms.uShowPhase.value = showPhase ? 1.0 : 0.0;
       pointsMat.uniforms.uClipEnabled.value = clipEnabled ? 1.0 : 0.0;
       pointsMat.uniforms.uClipZ.value = clipZ;
@@ -411,12 +413,13 @@ export function createElectronDensity3D(THREE, profile) {
 
     const isoScale = exciteScale * (1 + explodeAmount * 0.35);
     isoGroup.scale.setScalar(isoScale);
-    isoGroup.visible = showIsosurface && activeProfile.id !== 'LITE' && curOpacity > 0.05;
+    const effIsoOpacity = curOpacity * isoOpacityMul;
+    isoGroup.visible = showIsosurface && activeProfile.id !== 'LITE' && effIsoOpacity > 0.05;
     const worldCenterZ = (group.matrixWorld && group.matrixWorld.elements)
       ? group.matrixWorld.elements[14]
       : rootCenterZ;
     for (const m of isoMaterials) {
-      m.uniforms.uOpacity.value = curOpacity;
+      m.uniforms.uOpacity.value = effIsoOpacity;
       m.uniforms.uClipEnabled.value = clipEnabled ? 1.0 : 0.0;
       m.uniforms.uClipWorldZ.value = worldCenterZ + clipZ;
     }
@@ -441,6 +444,8 @@ export function createElectronDensity3D(THREE, profile) {
       if (opts.clipEnabled !== undefined) clipEnabled = Boolean(opts.clipEnabled);
       if (opts.clipZ !== undefined) clipZ = Number(opts.clipZ) || 0;
       if (opts.opacity !== undefined) curOpacity = Math.max(0.05, Math.min(1, opts.opacity));
+      if (opts.pointsOpacityMul !== undefined) pointsOpacityMul = Math.max(0.05, Math.min(1, opts.pointsOpacityMul));
+      if (opts.isoOpacityMul !== undefined) isoOpacityMul = Math.max(0.05, Math.min(1, opts.isoOpacityMul));
       if (opts.highlight !== undefined) highlightAmount = opts.highlight ? 1.0 : 0.0;
       if (opts.exciteScale !== undefined) exciteScale = Math.max(0.85, Math.min(1.5, opts.exciteScale));
       if (opts.explode !== undefined) explodeAmount = Math.max(0, Math.min(1, opts.explode));
