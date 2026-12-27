@@ -1919,6 +1919,9 @@
     let handLandmarker = null;
     let lastVideoTime = -1;
     let camPinching = false;
+    let camAimLabId = null;
+    let camAimX = 18;
+    let camAimY = 4;
     let peaceFrames = 0;
     let peaceCooldownUntil = 0;
 
@@ -1948,6 +1951,7 @@
     function stopCamControl() {
       camActive = false;
       camPinching = false;
+      camAimLabId = null;
       peaceFrames = 0;
       if (camStream) {
         camStream.getTracks().forEach((t) => t.stop());
@@ -2009,10 +2013,12 @@
       if (!res.landmarks || res.landmarks.length === 0) {
         if (camPinching) cancelActiveDragAndGestures('tracking_lost');
         camPinching = false;
+        camAimLabId = null;
         peaceFrames = 0;
         camBar.classList.remove('pinching');
         camState.textContent = 'BUSCANDO MANO';
         camCursorRing.visible = false;
+        camCursorRing.material.color.setHex(0x22d3ee);
         handleSphere.scale.setScalar(1.0);
         return;
       }
@@ -2043,11 +2049,38 @@
 
       const midX = 1 - (thumb.x + index.x) * 0.5;
       const midY = 1 - (thumb.y + index.y) * 0.5;
-      const rawAimX = BOARD_BOUNDS.minX + midX * (BOARD_BOUNDS.maxX - BOARD_BOUNDS.minX);
-      const rawAimY = BOARD_BOUNDS.minY + midY * (BOARD_BOUNDS.maxY - BOARD_BOUNDS.minY);
-      const aim = clampTargetToArea(rawAimX, rawAimY, restrictToBoard);
-      const aimX = aim.x;
-      const aimY = aim.y;
+
+      // Mapeo adaptado por laboratorio: el Brazo 2R conserva los límites exactos del tablero;
+      // Network Lab amplía el área al banco ESD completo con margen ergonómico en bordes de cámara.
+      let aimX;
+      let aimY;
+      let cursorHeightY = 0.098;
+      if (activeLabId === 'arm') {
+        const rawAimX = BOARD_BOUNDS.minX + midX * (BOARD_BOUNDS.maxX - BOARD_BOUNDS.minX);
+        const rawAimY = BOARD_BOUNDS.minY + midY * (BOARD_BOUNDS.maxY - BOARD_BOUNDS.minY);
+        const aim = clampTargetToArea(rawAimX, rawAimY, restrictToBoard);
+        aimX = aim.x;
+        aimY = aim.y;
+      } else {
+        const gb = (activeCustomLab && activeCustomLab.grabBounds) || BOARD_BOUNDS;
+        const pad = gb.camEdgePad || 0;
+        const span = Math.max(0.1, 1 - 2 * pad);
+        const uX = Math.max(0, Math.min(1, (midX - pad) / span));
+        const uY = Math.max(0, Math.min(1, (midY - pad) / span));
+        const rawX = gb.minX + uX * (gb.maxX - gb.minX);
+        const rawY = gb.minY + uY * (gb.maxY - gb.minY);
+        if (camAimLabId !== activeLabId) {
+          camAimX = rawX;
+          camAimY = rawY;
+          camAimLabId = activeLabId;
+        } else {
+          camAimX += (rawX - camAimX) * 0.45;
+          camAimY += (rawY - camAimY) * 0.45;
+        }
+        aimX = camAimX;
+        aimY = camAimY;
+        cursorHeightY = gb.cursorY ?? 0.14;
+      }
 
       if (camPinching) {
         peaceFrames = 0;
@@ -2072,10 +2105,17 @@
         handleSphere.scale.setScalar(1.28);
       } else {
         if (activeCustomLab) activeCustomLab.onGrab(aimX, aimY, false);
+        const nearGrabbable = Boolean(
+          activeLabId !== 'arm' &&
+          activeCustomLab &&
+          typeof activeCustomLab.onAimHover === 'function' &&
+          activeCustomLab.onAimHover(aimX, aimY),
+        );
         camBar.classList.remove('pinching');
         handleSphere.scale.setScalar(1.0);
         camCursorRing.visible = true;
-        camCursorRing.position.set(aimX * CM, activeLabId === 'arm' ? 0.098 : 0.14, -aimY * CM);
+        camCursorRing.material.color.setHex(nearGrabbable ? 0x34d399 : 0x22d3ee);
+        camCursorRing.position.set(aimX * CM, cursorHeightY, -aimY * CM);
 
         const now = performance.now();
         if (now > peaceCooldownUntil && isPeaceGesture(lm)) {
@@ -2093,7 +2133,9 @@
         } else {
           peaceFrames = 0;
           if (now > peaceCooldownUntil - 600) {
-            camState.textContent = 'MANO ABIERTA · ✌️ ACCIÓN';
+            camState.textContent = nearGrabbable
+              ? 'PELLIZCA PARA AGARRAR RJ45'
+              : 'MANO ABIERTA · ✌️ ACCIÓN';
           }
         }
       }

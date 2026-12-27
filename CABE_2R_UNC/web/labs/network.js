@@ -537,10 +537,10 @@ export function createNetworkLab(THREE, engineCtx = {}) {
       return;
     }
 
-    // Limitar al área útil del banco ESD
-    let x = Math.max(-0.19, Math.min(0.55, targetX));
+    // Limitar al área útil del banco ESD completo (cubre PC-LAB-01, Switch y PC-LAB-02)
+    let x = Math.max(-0.20, Math.min(0.56, targetX));
     let y = DRAG_HEIGHT_M;
-    let z = Math.max(-0.21, Math.min(0.19, targetZ));
+    let z = Math.max(-0.22, Math.min(0.20, targetZ));
 
     // Aplicar restricción física de longitud máxima desde el otro extremo del cable
     const otherKey = activeDrag.endKey === 'endA' ? 'endB' : 'endA';
@@ -1337,6 +1337,8 @@ export function createNetworkLab(THREE, engineCtx = {}) {
     root,
     defaultCamera: { pos: [0.22, 0.42, 0.58], target: [0.20, 0.065, -0.03] },
     topCamera: { pos: [0.18, 0.72, -0.019], target: [0.18, 0.04, -0.02] },
+    // Área completa del banco ESD en cm (cubre PC-LAB-01 en x=-12.2 cm, cables en y=-11.5 cm y PC-LAB-02 en x=+48.2 cm)
+    grabBounds: { minX: -20, maxX: 56, minY: -19, maxY: 22, cursorY: 0.056, camEdgePad: 0.14 },
     hintText: 'Vista Física PBR: agarra cualquier conector RJ45 de los cables Cat6a y llévalo a un puerto libre (cian). Tira del conector para desconectarlo y haz clic en equipos para inspeccionar.',
 
     init() { return this; },
@@ -1444,6 +1446,31 @@ export function createNetworkLab(THREE, engineCtx = {}) {
       }
     },
 
+    onAimHover(localXCm, localYCm) {
+      if (subMode !== 'physical' || !cableSystem) return false;
+      if (activeDrag) return true;
+      const gx = localXCm * 0.01;
+      const gz = -localYCm * 0.01;
+      let best = null;
+      let bestD = 0.115;
+      for (const cable of netState.cables.values()) {
+        for (const endKey of ['endA', 'endB']) {
+          getCableEndLocalPosition(cable, endKey, tmpOtherPos);
+          const d = Math.hypot(tmpOtherPos.x - gx, tmpOtherPos.z - gz);
+          if (d < bestD) {
+            bestD = d;
+            best = { cableId: cable.id, endKey };
+          }
+        }
+      }
+      if (best) {
+        cableSystem.setPlugHighlight(best.cableId, best.endKey, 'hover');
+        return true;
+      }
+      cableSystem.setPlugHighlight(null, null, 'idle');
+      return false;
+    },
+
     onGrab(localXCm, localYCm, active) {
       const gx = localXCm * 0.01;
       const gz = -localYCm * 0.01;
@@ -1456,7 +1483,7 @@ export function createNetworkLab(THREE, engineCtx = {}) {
         if (!activeDrag) {
           // Buscar el extremo RJ45 más cercano al punto de pellizco (XRHand / MediaPipe)
           let best = null;
-          let bestD = 0.085;
+          let bestD = 0.115;
           for (const cable of netState.cables.values()) {
             for (const endKey of ['endA', 'endB']) {
               getCableEndLocalPosition(cable, endKey, tmpOtherPos);

@@ -1316,10 +1316,18 @@ const wbSessMod2 = await import('../CABE_2R_UNC/web/workbench/session.js');
       throw new Error('recoverView() jamás debe afectar la conectividad científica');
     }
 
-    // 10. Cancelación de arrastre 3D emite GESTURE_CANCELLED y al cambiar de laboratorio preserva la conexión intacta
-    lab.onGrab(15.8, 6.5, true); // agarra conector en sw1:eth1
+    // 10. Rango de pellizco extendido (cubre PC-LAB-01 izquierdo en x=-12.2cm y cables frontales en y=-11.5cm)
+    if (!lab.grabBounds || lab.grabBounds.minX > -15 || lab.grabBounds.maxX < 50 || lab.grabBounds.minY > -15) {
+      throw new Error(`grabBounds de Network Lab no cubre el banco ESD completo: ${JSON.stringify(lab.grabBounds)}`);
+    }
+    if (!lab.onAimHover(-12.2, -4.6)) {
+      throw new Error('onAimHover debe detectar el conector RJ45 izquierdo en pc1:eth0 (-12.2, -4.6 cm)');
+    }
+
+    // 11. Cancelación de arrastre 3D emite GESTURE_CANCELLED y al cambiar de laboratorio preserva la conexión intacta
+    lab.onGrab(-12.2, -4.6, true); // agarra conector izquierdo en pc1:eth0
     if (!session.cancelActiveGesture('escape') || session.lastFeedback.code !== 'GESTURE_CANCELLED') {
-      throw new Error('cancelActiveGesture en Workbench debe cancelar arrastre y marcar GESTURE_CANCELLED');
+      throw new Error('cancelActiveGesture en Workbench debe cancelar arrastre izquierdo y marcar GESTURE_CANCELLED');
     }
     lab.onGrab(15.8, 6.5, true);
     session.detachAdapter('lab_switch');
