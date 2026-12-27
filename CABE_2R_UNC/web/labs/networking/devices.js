@@ -40,6 +40,7 @@ function makePlateTexture(THREE, width, height, title, subtitle) {
 function buildRj45PortAssembly(THREE, mats, portId, portLabel) {
   const group = new THREE.Group();
   group.name = `port-${portId}`;
+  group.userData = { partId: portId, portId };
   const disposables = [];
 
   // Marco EMI de acero cepillado
@@ -230,10 +231,13 @@ export function buildSwitch3D(THREE, mats, device) {
 
   const chassisGroup = new THREE.Group();
   chassisGroup.name = chassisId;
+  chassisGroup.userData = { deviceId: device.id, partId: chassisId };
   const pcbGroup = new THREE.Group();
   pcbGroup.name = pcbId;
+  pcbGroup.userData = { deviceId: device.id, partId: pcbId };
   const coverGroup = new THREE.Group();
   coverGroup.name = coverId;
+  coverGroup.userData = { deviceId: device.id, partId: coverId };
   const COVER_HOME_Y = 0.044;
   coverGroup.position.set(0, COVER_HOME_Y, 0);
   group.add(chassisGroup, pcbGroup, coverGroup);

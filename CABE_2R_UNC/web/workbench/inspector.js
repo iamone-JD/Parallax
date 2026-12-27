@@ -8,6 +8,10 @@
 export function createWorkbenchInspector(container, session, opts = {}) {
   let disposed = false;
   let searchInputRef = null;
+  let treeBoxRef = null;
+  let liveFbBadge = null;
+  let liveFbMsg = null;
+  let liveFbHint = null;
 
   // Impedir que clics o toques sobre el inspector atraviesen hacia la escena 3D
   const stopEvent = (ev) => {
@@ -46,14 +50,35 @@ export function createWorkbenchInspector(container, session, opts = {}) {
     return depth;
   }
 
-  function render() {
+  function syncFeedbackBannerInPlace() {
+    const fb = session.lastFeedback;
+    if (liveFbBadge) {
+      liveFbBadge.className = 'net-badge ' + (fb.level === 'ok' ? 'ok' : (fb.level === 'warn' ? 'err' : 'idle'));
+      liveFbBadge.textContent = fb.code;
+    }
+    if (liveFbMsg) liveFbMsg.textContent = fb.message;
+    if (liveFbHint) {
+      liveFbHint.textContent = fb.hint || '';
+      liveFbHint.hidden = !fb.hint;
+    }
+  }
+
+  function render(_sess, meta = null) {
     if (disposed || !container) return;
+    // Durante el arrastre continuo del deslizador, actualizar la tarjeta de estado en sitio
+    // sin destruir el <input type="range"> bajo el puntero del usuario.
+    if (meta && meta.live) {
+      syncFeedbackBannerInPlace();
+      return;
+    }
+
     const hadSearchFocus = (
       typeof document !== 'undefined' &&
       searchInputRef &&
       document.activeElement === searchInputRef
     );
     const prevSelStart = hadSearchFocus ? searchInputRef.selectionStart : null;
+    const prevTreeScrollTop = treeBoxRef ? treeBoxRef.scrollTop : 0;
 
     const frag = document.createDocumentFragment();
     frag.appendChild(mkTitle('Parallax Workbench · Inspector'));
@@ -75,13 +100,14 @@ export function createWorkbenchInspector(container, session, opts = {}) {
     const fbMsg = document.createElement('div');
     fbMsg.className = 'net-msg';
     fbMsg.textContent = fb.message;
-    fbCard.append(fbHead, fbMsg);
-    if (fb.hint) {
-      const fbHint = document.createElement('div');
-      fbHint.className = 'net-hint';
-      fbHint.textContent = fb.hint;
-      fbCard.appendChild(fbHint);
-    }
+    const fbHint = document.createElement('div');
+    fbHint.className = 'net-hint';
+    fbHint.textContent = fb.hint || '';
+    fbHint.hidden = !fb.hint;
+    fbCard.append(fbHead, fbMsg, fbHint);
+    liveFbBadge = fbBadge;
+    liveFbMsg = fbMsg;
+    liveFbHint = fbHint;
     frag.appendChild(fbCard);
 
     // 2. Acciones rápidas globales del banco (separando vista local de reinicio científico)
@@ -118,6 +144,7 @@ export function createWorkbenchInspector(container, session, opts = {}) {
 
     const treeBox = document.createElement('div');
     treeBox.className = 'wb-tree';
+    treeBoxRef = treeBox;
     if (filtered.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'net-msg';
@@ -186,7 +213,12 @@ export function createWorkbenchInspector(container, session, opts = {}) {
         inp.oninput = () => {
           const f = Number(inp.value);
           val.textContent = `${Math.round(f * 100)}%`;
-          session.setInspectionFactor(details.id, f);
+          session.setInspectionFactor(details.id, f, { live: true });
+        };
+        inp.onchange = () => {
+          const f = Number(inp.value);
+          val.textContent = `${Math.round(f * 100)}%`;
+          session.setInspectionFactor(details.id, f, { live: false });
         };
         slBlock.append(head, inp);
         propCard.appendChild(slBlock);
@@ -219,6 +251,9 @@ export function createWorkbenchInspector(container, session, opts = {}) {
     }
 
     container.replaceChildren(frag);
+    if (treeBoxRef && prevTreeScrollTop > 0) {
+      treeBoxRef.scrollTop = prevTreeScrollTop;
+    }
     if (hadSearchFocus && searchInputRef && searchInputRef.focus) {
       searchInputRef.focus();
       if (prevSelStart !== null && searchInputRef.setSelectionRange) {

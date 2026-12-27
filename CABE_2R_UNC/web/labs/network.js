@@ -212,6 +212,13 @@ export function createNetworkLab(THREE, engineCtx = {}) {
     playBtn: null,
     hoverBanner: null,
   };
+  const wbDom = {
+    diagBadge: null,
+    stepTitle: null,
+    stepHeaders: null,
+    playBtn: null,
+    stepBtn: null,
+  };
 
   const tmpLocalVec = new THREE.Vector3();
   const tmpPortPos = new THREE.Vector3();
@@ -406,28 +413,46 @@ export function createNetworkLab(THREE, engineCtx = {}) {
   }
 
   function updateJourneyDom() {
-    if (!liveDom.diagBadge) return;
-    liveDom.diagBadge.textContent = journey.lastCode;
-    liveDom.diagBadge.className = 'net-badge ' + (
+    const badgeClass = 'net-badge ' + (
       journey.lastOk === true ? 'ok' : (journey.lastOk === false ? 'err' : 'idle')
     );
-    if (liveDom.diagMsg) liveDom.diagMsg.textContent = journey.lastMessage;
-    if (liveDom.playBtn) {
-      liveDom.playBtn.textContent = journey.playing ? '⏸ Pausa' : '▶ Reanudar';
-      liveDom.playBtn.disabled = journey.steps.length === 0;
+    const st = journey.steps[journey.stepIdx];
+    const stepHeading = st
+      ? `Paso ${journey.stepIdx + 1}/${journey.steps.length} · ${st.layer} (${st.protocol})`
+      : 'Sin recorrido activo';
+    const stepBody = st
+      ? [st.summary, ...Object.entries(st.headers || {}).map(([k, v]) => `${k}: ${v}`)].join('\n')
+      : 'Ejecuta un Ping entre PC-LAB-01 y PC-LAB-02 para inspeccionar L1, ARP (L2) e ICMP (L3).';
+
+    if (liveDom.diagBadge) {
+      liveDom.diagBadge.textContent = journey.lastCode;
+      liveDom.diagBadge.className = badgeClass;
+      if (liveDom.diagMsg) liveDom.diagMsg.textContent = journey.lastMessage;
+      if (liveDom.playBtn) {
+        liveDom.playBtn.textContent = journey.playing ? '⏸ Pausa' : '▶ Reanudar';
+        liveDom.playBtn.disabled = journey.steps.length === 0;
+      }
+      if (liveDom.stepTitle && liveDom.stepHeaders) {
+        liveDom.stepTitle.textContent = stepHeading;
+        liveDom.stepHeaders.textContent = stepBody;
+      }
     }
-    if (liveDom.stepTitle && liveDom.stepHeaders) {
-      const st = journey.steps[journey.stepIdx];
-      if (st) {
-        liveDom.stepTitle.textContent = `Paso ${journey.stepIdx + 1}/${journey.steps.length} · ${st.layer} (${st.protocol})`;
-        const lines = [st.summary];
-        for (const [k, v] of Object.entries(st.headers || {})) {
-          lines.push(`${k}: ${v}`);
-        }
-        liveDom.stepHeaders.textContent = lines.join('\n');
-      } else {
-        liveDom.stepTitle.textContent = 'Sin recorrido activo';
-        liveDom.stepHeaders.textContent = 'Ejecuta un Ping entre PC-LAB-01 y PC-LAB-02 para inspeccionar L1, ARP (L2) e ICMP (L3).';
+
+    if (wbDom.diagBadge) {
+      wbDom.diagBadge.textContent = journey.lastCode;
+      wbDom.diagBadge.className = badgeClass;
+      if (wbDom.stepTitle) {
+        wbDom.stepTitle.textContent = st ? `Paso ${journey.stepIdx + 1}/${journey.steps.length} · ${st.layer}` : 'Packet Journey';
+      }
+      if (wbDom.stepHeaders) {
+        wbDom.stepHeaders.textContent = st ? stepBody : journey.lastMessage;
+      }
+      if (wbDom.playBtn) {
+        wbDom.playBtn.textContent = journey.playing ? '⏸ Pausa tráfico' : '▶ Reanudar tráfico';
+        wbDom.playBtn.disabled = journey.steps.length === 0;
+      }
+      if (wbDom.stepBtn) {
+        wbDom.stepBtn.disabled = journey.steps.length === 0;
       }
     }
   }
@@ -628,6 +653,9 @@ export function createNetworkLab(THREE, engineCtx = {}) {
       if (!originPortId) {
         netState.setCableEndFreePos(cableId, endKey, [previewPos[0], BENCH_DROP_Y, Math.min(0.18, previewPos[2] + 0.03)]);
       }
+      if (boundSession) {
+        boundSession.notifyFeedback('warn', 'PORT_OCCUPIED', journey.lastMessage);
+      }
     } else if (originPortId) {
       // Desconexión funcional confirmada al soltar en el banco libre
       netState.disconnectCableEnd(cableId, endKey, {
@@ -690,6 +718,17 @@ export function createNetworkLab(THREE, engineCtx = {}) {
   const wbAdapter = {
     bindSession(session) {
       boundSession = session || null;
+      if (boundSession && subMode !== 'physical') {
+        subMode = 'physical';
+        syncHardwareMeshes();
+      }
+      if (!boundSession) {
+        wbDom.diagBadge = null;
+        wbDom.stepTitle = null;
+        wbDom.stepHeaders = null;
+        wbDom.playBtn = null;
+        wbDom.stepBtn = null;
+      }
     },
 
     listParts() {
@@ -1058,40 +1097,44 @@ export function createNetworkLab(THREE, engineCtx = {}) {
       frag.appendChild(mkTitle('Ejercicio guiado · Red + Packet Journey'));
       const g = document.createElement('div');
       g.className = 'btn-grid';
+      const playBtn = mkBtn(journey.playing ? '⏸ Pausa tráfico' : '▶ Reanudar tráfico', () => {
+        if (journey.steps.length === 0) return;
+        journey.playing = !journey.playing;
+        if (journey.playing && journey.stepIdx >= journey.steps.length - 1 && journey.progress === 0) {
+          journey.stepIdx = 0;
+        }
+        updateJourneyDom();
+      }, null, journey.steps.length === 0);
+      const stepBtn = mkBtn('⏭ Paso paquete', () => {
+        stepPacketJourneyForward();
+      }, null, journey.steps.length === 0);
       g.append(
         mkBtn('Pre-cablear banco', () => boundSession && boundSession.commitCommand({ type: 'load_bench', prewired: true })),
         mkBtn('Ping PC1 → PC2', () => boundSession && boundSession.commitCommand({ type: 'run_ping', srcId: 'pc1', dstId: 'pc2' })),
-        mkBtn(journey.playing ? '⏸ Pausa tráfico' : '▶ Reanudar tráfico', () => {
-          if (journey.steps.length === 0) return;
-          journey.playing = !journey.playing;
-          if (boundSession) boundSession.emit();
-        }, null, journey.steps.length === 0),
-        mkBtn('⏭ Paso paquete', () => {
-          stepPacketJourneyForward();
-          if (boundSession) boundSession.emit();
-        }, null, journey.steps.length === 0),
+        playBtn,
+        stepBtn,
       );
       frag.appendChild(g);
 
-      const st = journey.steps[journey.stepIdx];
       const box = document.createElement('div');
       box.className = 'net-card';
       const head = document.createElement('div');
       head.className = 'net-card-head';
       const bdg = document.createElement('span');
-      bdg.className = 'net-badge ' + (journey.lastOk === true ? 'ok' : (journey.lastOk === false ? 'err' : 'idle'));
-      bdg.textContent = journey.lastCode;
       const ttl = document.createElement('span');
       ttl.className = 'net-step-title';
-      ttl.textContent = st ? `Paso ${journey.stepIdx + 1}/${journey.steps.length} · ${st.layer}` : 'Packet Journey';
       head.append(bdg, ttl);
       const pre = document.createElement('pre');
       pre.className = 'net-headers';
-      pre.textContent = st
-        ? [st.summary, ...Object.entries(st.headers || {}).map(([k, v]) => `${k}: ${v}`)].join('\n')
-        : journey.lastMessage;
       box.append(head, pre);
       frag.appendChild(box);
+
+      wbDom.diagBadge = bdg;
+      wbDom.stepTitle = ttl;
+      wbDom.stepHeaders = pre;
+      wbDom.playBtn = playBtn;
+      wbDom.stepBtn = stepBtn;
+      updateJourneyDom();
     },
 
     dispose() {
@@ -1349,7 +1392,7 @@ export function createNetworkLab(THREE, engineCtx = {}) {
       }
       cableSystem.setPlugHighlight(null, null, 'idle');
       const devGroups = [...deviceViews.values()].map((v) => v.group);
-      if (raycaster.intersectObjects(devGroups, true).length > 0) return 'pointer';
+      if (raycaster.intersectObjects(devGroups, true).some((h) => isObjectVisibleInHierarchy(h.object))) return 'pointer';
       return 'default';
     },
 

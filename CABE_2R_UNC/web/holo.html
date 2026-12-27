@@ -583,7 +583,7 @@
   <div class="hud-top">
     <div class="brand-pill">
       <b>Parallax XR // Labs</b>
-      <span class="tag" id="phase-tag">v2.3 · PBR + Labs + OST + XR</span>
+      <span class="tag" id="phase-tag">v2.4 · PBR + Workbench + OST + XR</span>
     </div>
     <div class="hud-top-actions">
       <button type="button" class="hud-toggle" id="btn-toggle-hud" aria-expanded="true">Ocultar panel</button>
@@ -702,8 +702,8 @@
       </div>
     </div>
 
+    <button type="button" id="btn-workbench" class="xr-cta" aria-pressed="false" hidden>🧰 Modo Workbench: OFF (inspección de piezas)</button>
     <div id="custom-lab-controls" hidden></div>
-    <button type="button" id="btn-workbench" class="xr-cta" aria-pressed="false" hidden>🧰 Modo Workbench: OFF</button>
     <div id="workbench-panel" hidden></div>
 
     <details class="ost-drawer" id="ost-drawer">
@@ -1288,6 +1288,14 @@
         if (activeCustomLab) setCameraPose(activeCustomLab.defaultCamera.pos, activeCustomLab.defaultCamera.target);
         else setCameraPose([0.32, 0.56, 0.44], [0.16, 0.05, -0.10]);
       },
+      onCancelGesture() {
+        if (isDragging) {
+          isDragging = false;
+          customLabPointerCaptured = false;
+          controls.enabled = true;
+          renderer.domElement.style.cursor = 'default';
+        }
+      },
     });
 
     function unmountWorkbenchUi(reason = 'unmount') {
@@ -1345,10 +1353,10 @@
         controls.enabled = true;
         renderer.domElement.style.cursor = 'default';
       }
-      if (activeCustomLab && typeof activeCustomLab.cancelActiveGesture === 'function') {
+      const cancelledByWb = workbenchSession.cancelActiveGesture(reason);
+      if (!cancelledByWb && activeCustomLab && typeof activeCustomLab.cancelActiveGesture === 'function') {
         activeCustomLab.cancelActiveGesture(reason);
       }
-      workbenchSession.cancelActiveGesture(reason);
     }
 
     window.addEventListener('keydown', (ev) => {
@@ -1877,7 +1885,7 @@
           workspaceRoot.visible = true;
           controls.enabled = true;
           btnXr.textContent = '✦ Entrar en RA / Gafas (WebXR)';
-          phaseTag.textContent = 'v2.3 · PBR + Labs + OST + XR';
+          phaseTag.textContent = 'v2.4 · PBR + Workbench + OST + XR';
         });
 
         renderer.xr.setReferenceSpaceType('local-floor');

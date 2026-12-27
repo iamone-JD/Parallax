@@ -1288,6 +1288,23 @@ const wbSessMod2 = await import('../CABE_2R_UNC/web/workbench/session.js');
     }
     session.undo(); // encender switch de nuevo
 
+    // 9b. Deslizador continuo en modo live NO reconstruye el árbol DOM (evita cortar arrastre)
+    let liveEvents = 0;
+    const unsubLive = session.subscribe((_s, meta) => {
+      if (meta && meta.live) liveEvents++;
+    });
+    session.setInspectionFactor('sw1.cover', 0.55, { live: true });
+    unsubLive();
+    if (liveEvents !== 1 || session.getInspectionFactor('sw1.cover') !== 0.55) {
+      throw new Error('setInspectionFactor con { live: true } debe emitir evento ligero en sitio');
+    }
+
+    // 9c. Notificación explícita de rechazo 3D (PORT_OCCUPIED) actualiza lastFeedback del Workbench
+    session.notifyFeedback('warn', 'PORT_OCCUPIED', 'Puerto ocupado en prueba 3D');
+    if (session.lastFeedback.code !== 'PORT_OCCUPIED') {
+      throw new Error('notifyFeedback debe reflejar PORT_OCCUPIED en el inspector Workbench');
+    }
+
     // 9. Recuperar vista limpia aislamiento/inspección sin perder conectividad
     session.isolatePart('sw1.pcb');
     session.setInspectionFactor('sw1.cover', 0.8);
@@ -1299,8 +1316,12 @@ const wbSessMod2 = await import('../CABE_2R_UNC/web/workbench/session.js');
       throw new Error('recoverView() jamás debe afectar la conectividad científica');
     }
 
-    // 10. Cancelación de arrastre 3D durante cambio de laboratorio preserva la conexión intacta
+    // 10. Cancelación de arrastre 3D emite GESTURE_CANCELLED y al cambiar de laboratorio preserva la conexión intacta
     lab.onGrab(15.8, 6.5, true); // agarra conector en sw1:eth1
+    if (!session.cancelActiveGesture('escape') || session.lastFeedback.code !== 'GESTURE_CANCELLED') {
+      throw new Error('cancelActiveGesture en Workbench debe cancelar arrastre y marcar GESTURE_CANCELLED');
+    }
+    lab.onGrab(15.8, 6.5, true);
     session.detachAdapter('lab_switch');
     if (!adapter.commit({ type: 'run_ping', srcId: 'pc1', dstId: 'pc2' }).ok) {
       throw new Error('Cancelar arrastre al cambiar de laboratorio debe conservar la conexión intacta');
@@ -1324,6 +1345,9 @@ for (const tok of [
   "urlParams.get('view') === 'workbench'",
 ]) {
   if (!holoHtml.includes(tok)) throw new Error(`Falta integración Workbench (${tok}) en holo.html`);
+}
+if (holoHtml.indexOf('id="btn-workbench"') > holoHtml.indexOf('id="custom-lab-controls"')) {
+  throw new Error('btn-workbench debe estar visible por encima de custom-lab-controls en holo.html');
 }
 const devSrc = fs.readFileSync(path.join(root, 'CABE_2R_UNC/web/labs/networking/devices.js'), 'utf8');
 for (const tok of ['.cover', '.pcb', '.chassis', 'applyWorkbenchVisuals', 'COVER_HOME_Y']) {

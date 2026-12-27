@@ -12,6 +12,7 @@ export const WORKBENCH_SESSION_SCHEMA = 'parallax.workbench.session.v1';
 export class WorkbenchSession {
   constructor(opts = {}) {
     this.onRecoverCamera = typeof opts.onRecoverCamera === 'function' ? opts.onRecoverCamera : null;
+    this.onCancelGesture = typeof opts.onCancelGesture === 'function' ? opts.onCancelGesture : null;
     this.adapter = null;
     this.labId = null;
 
@@ -50,13 +51,17 @@ export class WorkbenchSession {
     return () => this.listeners.delete(fn);
   }
 
-  emit() {
-    for (const fn of this.listeners) fn(this);
+  emit(meta = null) {
+    for (const fn of this.listeners) fn(this, meta);
   }
 
-  _setFeedback(level, code, message, hint = '') {
+  _setFeedback(level, code, message, hint = '', meta = null) {
     this.lastFeedback = { level, code, message, hint };
-    this.emit();
+    this.emit(meta);
+  }
+
+  notifyFeedback(level, code, message, hint = '') {
+    this._setFeedback(level || 'info', code || 'INFO', message || '', hint || '');
   }
 
   attachAdapter(labId, adapter) {
@@ -146,7 +151,7 @@ export class WorkbenchSession {
    * Separación visual local (0..1 desde pose `home`).
    * NUNCA muta el motor científico ni interrumpe tráfico / LEDs.
    */
-  setInspectionFactor(partId, factor01) {
+  setInspectionFactor(partId, factor01, opts = {}) {
     if (!partId || !this.adapter) return false;
     const clamped = Math.max(0, Math.min(1, Number(factor01) || 0));
     this.inspectionFactors.set(partId, clamped);
@@ -157,6 +162,8 @@ export class WorkbenchSession {
       clamped > 0.01
         ? `Inspección visual de "${partId}" (${Math.round(clamped * 100)}%). La pieza sigue instalada y el experimento continúa.`
         : `Vista de "${partId}" recompuesta en su posición original.`,
+      '',
+      opts && opts.live ? { live: true, partId, factor: clamped } : null,
     );
     return true;
   }
@@ -312,14 +319,15 @@ export class WorkbenchSession {
 
   cancelActiveGesture(reason = 'user_cancel') {
     const hadInput = this.input.cancel(reason);
+    let hadAdapterPreview = false;
     if (!hadInput && this.adapter && typeof this.adapter.cancelPreview === 'function') {
-      const hadAdapterPreview = this.adapter.cancelPreview(reason);
+      hadAdapterPreview = Boolean(this.adapter.cancelPreview(reason));
       if (hadAdapterPreview) {
         this._setFeedback('warn', 'GESTURE_CANCELLED', 'Arrastre cancelado. Se restauró la pose confirmada.');
-        return true;
       }
     }
-    return hadInput;
+    if (this.onCancelGesture) this.onCancelGesture(reason);
+    return hadInput || hadAdapterPreview;
   }
 
   _pushPresentationToAdapter() {
