@@ -43,7 +43,7 @@ export function createWorkbenchInspector(container, session, opts = {}) {
   function computeDepth(part, byId) {
     let depth = 0;
     let cur = part.parentId;
-    while (cur && depth < 4) {
+    while (cur && depth < 6) {
       depth++;
       cur = byId.get(cur)?.parentId || null;
     }
@@ -153,21 +153,40 @@ export function createWorkbenchInspector(container, session, opts = {}) {
     } else {
       for (const part of filtered) {
         const depth = computeDepth(part, byId);
+        const indentPx = Math.min(40, depth * 8);
         const row = document.createElement('button');
         row.type = 'button';
-        row.className = 'wb-tree-item';
-        row.style.paddingLeft = `${8 + depth * 12}px`;
+        row.className = depth > 0 ? 'wb-tree-item wb-child' : 'wb-tree-item';
+        if (indentPx > 0) {
+          row.style.marginLeft = `${indentPx}px`;
+          row.style.width = `calc(100% - ${indentPx}px)`;
+        } else {
+          row.style.width = '100%';
+        }
         row.setAttribute('aria-pressed', String(part.id === session.selectedPartId));
 
         const inspVal = session.getInspectionFactor(part.id);
-        const flags = [];
-        if (part.alias) flags.push(part.alias);
-        if (!part.installed) flags.push('BANDEJA');
-        else if (inspVal > 0.01) flags.push(`VER ${Math.round(inspVal * 100)}%`);
-        if (part.statusTag) flags.push(part.statusTag);
+        const badges = [];
+        if (!part.installed) badges.push('BANDEJA');
+        else if (inspVal > 0.01) badges.push(`VER ${Math.round(inspVal * 100)}%`);
+        if (part.statusTag) badges.push(part.statusTag);
+        else if (part.alias && depth === 0) badges.push(part.alias);
 
-        const prefix = depth > 0 ? '└ ' : '▪ ';
-        row.textContent = flags.length ? `${prefix}${part.label} [${flags.join(' · ')}]` : `${prefix}${part.label}`;
+        const prefix = depth === 0 ? '▾ ' : '└ ';
+        const lblSpan = document.createElement('span');
+        lblSpan.className = 'wb-tree-label';
+        lblSpan.textContent = `${prefix}${part.label}`;
+        row.title = badges.length ? `${part.label} · ${badges.join(' · ')}` : part.label;
+        row.appendChild(lblSpan);
+
+        if (badges.length > 0) {
+          const bdgSpan = document.createElement('span');
+          const isWarn = !part.installed || badges.includes('CRÍTICA') || badges.includes('BLOQUEADO') || badges.includes('ADMIN OFF') || badges.includes('OFF');
+          bdgSpan.className = isWarn ? 'wb-tree-badge warn' : 'wb-tree-badge';
+          bdgSpan.textContent = badges.join(' · ');
+          row.appendChild(bdgSpan);
+        }
+
         row.onclick = () => session.selectPart(part.id);
         treeBox.appendChild(row);
       }
