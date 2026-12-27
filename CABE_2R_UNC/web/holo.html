@@ -1408,6 +1408,12 @@
       onSyncUi() {
         if (typeof syncRobotButtons === 'function') syncRobotButtons();
       },
+      onResetExplodeUi() {
+        if (sRobotExplode) {
+          sRobotExplode.value = 0;
+          vRobotExplode.textContent = '0%';
+        }
+      },
       serialize() {
         return {
           L1,
@@ -1455,6 +1461,9 @@
         pickPlace.stopAutoCycle();
         solidArm.applyLengths(L1, L2);
         ghostArm.applyLengths(L1, L2);
+        arcB.group.position.x = L1 * CM;
+        updateRings();
+        if (sL1 && sL2) { sL1.value = L1; sL2.value = L2; vL1.textContent = L1 + ' cm'; vL2.textContent = L2 + ' cm'; }
         industrialRobot.setToolMode(toolMode);
         industrialRobot.setGripperClosed(gripperClosed);
         return true;
@@ -1913,6 +1922,7 @@
       syncRobotButtons();
     };
     btnTool.onclick = () => {
+      if (armWorkbenchAdapter.isMotionBlocked().blocked) return;
       toolMode = toolMode === 'gripper' ? 'stylus' : 'gripper';
       industrialRobot.setToolMode(toolMode);
       syncRobotButtons();
@@ -2340,8 +2350,12 @@
             peaceCooldownUntil = now + 1200;
             peaceFrames = 0;
             if (activeLabId === 'arm') {
-              useElbowUp = !useElbowUp;
-              camState.textContent = '✌️ CODO INVERTIDO';
+              if (armWorkbenchAdapter.isMotionBlocked().blocked) {
+                camState.textContent = 'BLOQUEADO · FALTA PIEZA CRÍTICA';
+              } else {
+                useElbowUp = !useElbowUp;
+                camState.textContent = '✌️ CODO INVERTIDO';
+              }
             } else if (activeCustomLab) {
               camState.textContent = activeCustomLab.onPeaceGesture() || '✌️ ACCIÓN';
             }

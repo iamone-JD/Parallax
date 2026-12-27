@@ -266,10 +266,18 @@ export function createAtomLab(THREE, engineCtx = {}) {
     }
 
     const selId = wbPresentation.selectedPartId;
-    nucleus3D.setHighlight(selId === 'atom.nucleus' || selId === 'atom.protons' || selId === 'atom.neutrons');
+    const keepNucleonSel = selId === 'atom.protons' || selId === 'atom.neutrons' ||
+      wbPresentation.isolatedPartId === 'atom.protons' || wbPresentation.isolatedPartId === 'atom.neutrons';
+    if (!keepNucleonSel && selectedNucleon) {
+      selectedNucleon = null;
+      isolateNucleon = false;
+    }
+    const selNuc = selId === 'atom.nucleus' || selId === 'atom.protons' || selId === 'atom.neutrons';
+    const selCloud = selId === 'atom.cloud' || selId === 'atom.density' || selId === 'atom.isosurface';
+    nucleus3D.setHighlight(selNuc || hoveredRegion === 'nucleus');
     nucleus3D.setInstanceFocus(selectedNucleon, isolateNucleon);
     density3D.setOptions({
-      highlight: selId === 'atom.cloud' || selId === 'atom.density' || selId === 'atom.isosurface',
+      highlight: selCloud || hoveredRegion === 'cloud',
       explode: curExplode,
       clipEnabled,
       clipZ,
@@ -432,8 +440,11 @@ export function createAtomLab(THREE, engineCtx = {}) {
   function updateContextualHover(region) {
     if (region === hoveredRegion) return;
     hoveredRegion = region;
-    nucleus3D.setHighlight(region === 'nucleus');
-    density3D.setOptions({ highlight: region === 'cloud' });
+    const selId = wbPresentation.selectedPartId;
+    const selNuc = selId === 'atom.nucleus' || selId === 'atom.protons' || selId === 'atom.neutrons';
+    const selCloud = selId === 'atom.cloud' || selId === 'atom.density' || selId === 'atom.isosurface';
+    nucleus3D.setHighlight(region === 'nucleus' || selNuc);
+    density3D.setOptions({ highlight: region === 'cloud' || selCloud });
     if (liveDom.contextBanner) {
       const sum = state.getSummary();
       if (region === 'nucleus') {
@@ -970,6 +981,7 @@ export function createAtomLab(THREE, engineCtx = {}) {
     applyProfile(nextProfile) {
       activeProfile = nextProfile || activeProfile;
       density3D.setProfile(activeProfile, state.electrons);
+      applyWorkbenchPresentation();
     },
 
     reset: resetLab,

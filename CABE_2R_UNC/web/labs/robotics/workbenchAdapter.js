@@ -34,9 +34,12 @@ export function createRoboticsWorkbenchAdapter(host) {
     inspectionFactors: {},
   };
   let lastValidationNote = 'Cinemática validada · sin piezas críticas faltantes.';
+  let lastObservedHeldId = null;
   const wbDom = {
     badge: null,
     readout: null,
+    gripBtn: null,
+    pickBtn: null,
   };
 
   assembly.setDescriptors([
@@ -193,9 +196,18 @@ export function createRoboticsWorkbenchAdapter(host) {
   }
 
   function updateLiveReadout() {
-    if (!wbDom.badge || !wbDom.readout) return;
     const lock = isMotionBlocked();
     const { st, pos, ik, jac, vel, col } = getKinematicMetrics();
+    // Si Pick & Place atrapó o soltó una pieza automáticamente mientras está seleccionado el efector,
+    // refrescar el inspector una sola vez para mantener coherentes los botones de pinza/carga.
+    if (boundSession && st.heldPayloadId !== lastObservedHeldId) {
+      lastObservedHeldId = st.heldPayloadId || null;
+      if (wbPresentation.selectedPartId === 'robot.gripper') {
+        boundSession.emit();
+        return;
+      }
+    }
+    if (!wbDom.badge || !wbDom.readout) return;
     const badgeTxt = lock.blocked
       ? 'BLOQUEADO'
       : (col.colliding ? 'COLISIÓN' : (ik.limited ? 'LÍMITE' : (jac.nearSingularity ? 'SINGULAR' : 'OK')));
@@ -207,6 +219,16 @@ export function createRoboticsWorkbenchAdapter(host) {
       `Pick&Place: ${st.completedCount}/${st.payloadCount} (${st.pickPhase}) · Pinza: ${st.heldPayloadId ? `Sostiene ${st.heldPayloadId}` : (st.gripperClosed ? 'Cerrada' : 'Abierta')}`,
       lock.blocked ? lock.message : lastValidationNote,
     ].join('\n');
+    if (wbDom.gripBtn) {
+      wbDom.gripBtn.textContent = st.gripperClosed ? 'Pinza: Cerrada' : 'Pinza: Abierta';
+      wbDom.gripBtn.setAttribute('aria-pressed', String(Boolean(st.gripperClosed)));
+      wbDom.gripBtn.disabled = lock.blocked;
+    }
+    if (wbDom.pickBtn) {
+      wbDom.pickBtn.textContent = st.pickActive ? '⏸ Pausar Pick&Place' : '▶ Pick & Place';
+      wbDom.pickBtn.setAttribute('aria-pressed', String(Boolean(st.pickActive)));
+      wbDom.pickBtn.disabled = lock.blocked;
+    }
   }
 
   function pauseAllAutoMotion() {
@@ -232,9 +254,12 @@ export function createRoboticsWorkbenchAdapter(host) {
       if (!boundSession) {
         wbDom.badge = null;
         wbDom.readout = null;
+        wbDom.gripBtn = null;
+        wbDom.pickBtn = null;
         wbPresentation = { selectedPartId: null, isolatedPartId: null, inspectionFactors: {} };
         applyVisualsToModel();
       } else {
+        lastObservedHeldId = host.getState().heldPayloadId || null;
         applyVisualsToModel();
       }
     },
@@ -372,6 +397,7 @@ export function createRoboticsWorkbenchAdapter(host) {
       wbPresentation.inspectionFactors = {};
       const model = host.getModel();
       if (model && typeof model.setExplode === 'function') model.setExplode(0);
+      if (typeof host.onResetExplodeUi === 'function') host.onResetExplodeUi();
       applyVisualsToModel();
     },
 
@@ -564,11 +590,13 @@ export function createRoboticsWorkbenchAdapter(host) {
       frag.appendChild(mkTitle('Control cinemático y Pick & Place'));
       const g = document.createElement('div');
       g.className = 'btn-grid';
+      const gripBtn = mkBtn(st.gripperClosed ? 'Pinza: Cerrada' : 'Pinza: Abierta', () => boundSession && boundSession.commitCommand({ type: 'toggle_gripper' }), st.gripperClosed, lock.blocked);
+      const pickBtn = mkBtn(st.pickActive ? '⏸ Pausar Pick&Place' : '▶ Pick & Place', () => boundSession && boundSession.commitCommand({ type: 'start_pick_place' }), st.pickActive, lock.blocked);
       g.append(
         mkBtn('Postura (20, 20)', () => boundSession && boundSession.commitCommand({ type: 'move_target', x: 20, y: 20 }), null, lock.blocked),
         mkBtn('Invertir codo', () => boundSession && boundSession.commitCommand({ type: 'flip_elbow' }), st.useElbowUp, lock.blocked),
-        mkBtn(st.gripperClosed ? 'Pinza: Cerrada' : 'Pinza: Abierta', () => boundSession && boundSession.commitCommand({ type: 'toggle_gripper' }), st.gripperClosed, lock.blocked),
-        mkBtn(st.pickActive ? '⏸ Pausar Pick&Place' : '▶ Pick & Place', () => boundSession && boundSession.commitCommand({ type: 'start_pick_place' }), st.pickActive, lock.blocked),
+        gripBtn,
+        pickBtn,
         mkBtn(st.jointLimitsEnabled ? 'Límites ±150°: ON' : 'Límites ±150°: OFF', () => boundSession && boundSession.commitCommand({ type: 'toggle_limits' }), st.jointLimitsEnabled),
         mkBtn(st.safetyObstacle && st.safetyObstacle.enabled ? 'Obstáculo: ON' : 'Obstáculo: OFF', () => boundSession && boundSession.commitCommand({ type: 'toggle_obstacle' }), Boolean(st.safetyObstacle && st.safetyObstacle.enabled)),
       );
@@ -590,6 +618,8 @@ export function createRoboticsWorkbenchAdapter(host) {
 
       wbDom.badge = bdg;
       wbDom.readout = pre;
+      wbDom.gripBtn = gripBtn;
+      wbDom.pickBtn = pickBtn;
       updateLiveReadout();
     },
 
@@ -597,6 +627,8 @@ export function createRoboticsWorkbenchAdapter(host) {
       boundSession = null;
       wbDom.badge = null;
       wbDom.readout = null;
+      wbDom.gripBtn = null;
+      wbDom.pickBtn = null;
     },
   };
 }
