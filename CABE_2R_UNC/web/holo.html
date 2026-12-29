@@ -785,6 +785,10 @@
 
       <p class="hud-title">Salón de Clases (LAN Offline)</p>
       <div class="lan-pill" id="lan-status">LAN: Autónomo (sin Estación Maestra)</div>
+      <div class="btn-grid" style="margin-bottom:6px">
+        <input id="inp-wb-session" class="net-input" type="text" maxlength="48" value="aula-demo-01" aria-label="ID de sesión del aula" placeholder="Sesión (aula-demo-01)">
+        <input id="inp-wb-token" class="net-input" type="password" maxlength="64" aria-label="Token docente LAN opcional" placeholder="Token docente (LAN)">
+      </div>
       <div class="lab-chips" role="group" aria-label="Rol de salón de clases">
         <button type="button" data-role="solo" aria-pressed="true">Solo</button>
         <button type="button" data-role="master" aria-pressed="false">Maestro</button>
@@ -864,6 +868,7 @@
     import { createNetworkLab } from './labs/network.js';
     import { WorkbenchSession } from './workbench/session.js';
     import { createWorkbenchInspector } from './workbench/inspector.js';
+    import { WorkbenchClassroomSync } from './workbench/classroom.js';
     import { createIndustrialRobot2R } from './labs/robotics/robotModel.js';
     import { createRoboticsWorkbenchAdapter } from './labs/robotics/workbenchAdapter.js';
     import { HAND_TRACKING_DEFAULTS, HandTrackingStabilizer } from './shared/handTracking.js';
@@ -1344,6 +1349,9 @@
       controls.update();
     }
 
+    let classroomReady = false;
+    let publishMasterWorkbenchCommit = null;
+
     const workbenchSession = new WorkbenchSession({
       onRecoverCamera() {
         if (activeCustomLab) setCameraPose(activeCustomLab.defaultCamera.pos, activeCustomLab.defaultCamera.target);
@@ -1355,6 +1363,17 @@
           customLabPointerCaptured = false;
           controls.enabled = true;
           renderer.domElement.style.cursor = 'default';
+        }
+      },
+      onConfirmedChange(ev) {
+        if (classroomReady && typeof publishMasterWorkbenchCommit === 'function') {
+          publishMasterWorkbenchCommit({
+            lab: ev.labId || activeLabId,
+            snapshot: ev.snapshot,
+            focusId: ev.selectedPartId || null,
+            status: ev.code || 'OK',
+            action: { kind: ev.kind },
+          });
         }
       },
     });
@@ -1663,6 +1682,19 @@
         hintBottomEl.textContent = activeCustomLab.hintText;
         setCameraPose(activeCustomLab.defaultCamera.pos, activeCustomLab.defaultCamera.target);
         syncWorkbenchUiForActiveLab();
+      }
+      if (classroomReady && typeof publishMasterWorkbenchCommit === 'function') {
+        const adp = getActiveWorkbenchAdapter();
+        if (adp && typeof adp.snapshot === 'function') {
+          publishMasterWorkbenchCommit({
+            lab: activeLabId,
+            snapshot: adp.snapshot(),
+            focusId: workbenchSession.selectedPartId || null,
+            status: 'LAB_SWITCH',
+            action: { kind: 'lab_switch' },
+            forceSnapshot: true,
+          });
+        }
       }
     }
 
@@ -2545,6 +2577,8 @@
     const ostReticleBox = document.getElementById('ost-reticle-box');
     const ostReticleLabel = document.getElementById('ost-reticle-label');
     const lanStatusEl = document.getElementById('lan-status');
+    const inpWbSession = document.getElementById('inp-wb-session');
+    const inpWbToken = document.getElementById('inp-wb-token');
     const roleBtns = document.querySelectorAll('button[data-role]');
     const cmodeBtns = document.querySelectorAll('button[data-cmode]');
     const zoneBtns = document.querySelectorAll('button[data-zone]');
@@ -2565,12 +2599,127 @@
     let classroomRole = ['solo', 'master', 'student'].includes(urlParams.get('role')) ? urlParams.get('role') : 'solo';
     let classroomMode = ['A', 'B1', 'B2'].includes(urlParams.get('cmode')) ? urlParams.get('cmode') : 'A';
     let classroomZone = CLASSROOM_ZONES[urlParams.get('zone')] ? urlParams.get('zone') : 'front';
+    const initialSessionParam = urlParams.get('session');
+    if (initialSessionParam && /^[A-Za-z0-9_-]{1,48}$/.test(initialSessionParam) && inpWbSession) {
+      inpWbSession.value = initialSessionParam;
+    }
+    const initialTokenParam = urlParams.get('token');
+    if (initialTokenParam && inpWbToken) {
+      inpWbToken.value = initialTokenParam.slice(0, 64);
+    }
     let mjpegStreaming = false;
     let mjpegInFlight = false;
     let imuDemoActive = false;
     let lastStatePushMs = 0;
     let lastFramePushMs = 0;
     const imuFilter = new ImuOrientationFilter(0.22);
+
+    const wbClassroom = new WorkbenchClassroomSync({
+      role: classroomRole,
+      sessionId: (inpWbSession && inpWbSession.value) || 'aula-demo-01',
+      onApplyState(applied) {
+        if (!applied) return;
+        if (applied.lab && applied.lab !== activeLabId && ['arm', 'atom', 'network'].includes(applied.lab)) {
+          switchLab(applied.lab);
+        }
+        const adapter = getActiveWorkbenchAdapter();
+        if (adapter) {
+          if (!workbenchEnabled) {
+            workbenchEnabled = true;
+            syncWorkbenchUiForActiveLab();
+          }
+          workbenchSession.applyRemoteSnapshot(applied.snapshot, {
+            revision: applied.revision,
+            focusId: applied.focusId,
+            instruction: applied.instruction,
+            status: applied.status,
+          });
+        }
+      },
+      onRequestSnapshot(sid) {
+        classroomClient.fetchWorkbenchSnapshot(sid).then((snapEnv) => {
+          if (snapEnv) wbClassroom.receiveEnvelope(snapEnv);
+        });
+      },
+      onStatusChange(summary) {
+        workbenchSession.setClassroomContext(summary, wbClassroomActions);
+      },
+    });
+
+    let wbCommitChain = Promise.resolve();
+    publishMasterWorkbenchCommit = ({ lab, snapshot, focusId = null, instruction = null, status = 'OK', action = null, forceSnapshot = false }) => {
+      if (classroomRole !== 'master' || wbClassroom.applyingRemote || !wbClassroom.teacherToken || !classroomClient.isLanAvailable()) {
+        return;
+      }
+      const nextInstr = instruction !== null ? instruction : wbClassroom.lastInstruction;
+      wbCommitChain = wbCommitChain.then(async () => {
+        const env = wbClassroom.buildTeacherCommit({
+          lab,
+          snapshot,
+          focusId,
+          instruction: nextInstr,
+          status,
+          action,
+          forceSnapshot,
+        });
+        if (!env) return;
+        let res = await classroomClient.commitWorkbenchEnvelope(env, wbClassroom.teacherToken);
+        if (res && res.status === 409 && Number.isInteger(res.revision)) {
+          wbClassroom.localRevision = res.revision;
+          const retryEnv = wbClassroom.buildTeacherCommit({
+            lab,
+            snapshot,
+            focusId,
+            instruction: nextInstr,
+            status,
+            action,
+            forceSnapshot: true,
+          });
+          if (retryEnv) res = await classroomClient.commitWorkbenchEnvelope(retryEnv, wbClassroom.teacherToken);
+        }
+        if (res && res.ok && res.envelope) {
+          wbClassroom.markTeacherCommitAccepted(res.envelope, snapshot);
+        } else if (res && res.status === 403) {
+          workbenchSession.notifyFeedback('warn', 'AUTH_REQUIRED', 'Token docente requerido en LAN para publicar cambios.', 'Introduce el token mostrado en la terminal de station/server.py.');
+        }
+      }).catch(() => {});
+    };
+
+    const wbClassroomActions = {
+      shareFocus(focusId, instruction) {
+        const adapter = getActiveWorkbenchAdapter();
+        if (!adapter || typeof adapter.snapshot !== 'function') return;
+        publishMasterWorkbenchCommit({
+          lab: activeLabId,
+          snapshot: adapter.snapshot(),
+          focusId: focusId || null,
+          instruction: instruction || '',
+          status: 'FOCUS_SHARED',
+          action: { kind: 'focus' },
+        });
+      },
+      publishSnapshot(focusId, instruction) {
+        const adapter = getActiveWorkbenchAdapter();
+        if (!adapter || typeof adapter.snapshot !== 'function') return;
+        publishMasterWorkbenchCommit({
+          lab: activeLabId,
+          snapshot: adapter.snapshot(),
+          focusId: focusId || null,
+          instruction: instruction || '',
+          status: 'SNAPSHOT',
+          forceSnapshot: true,
+        });
+      },
+      enterLocalPractice() {
+        wbClassroom.enterLocalPractice();
+        workbenchSession.notifyFeedback('info', 'LOCAL_PRACTICE', 'Práctica local activa. Tus ediciones no se enviarán al aula al reconectar.');
+      },
+      resyncClassroom() {
+        wbClassroom.resyncFromClassroom();
+      },
+    };
+    classroomReady = true;
+    workbenchSession.setClassroomContext(wbClassroom.getSummary(), wbClassroomActions);
 
     function getActiveLabOrbitBase() {
       if (activeLabId === 'arm') {
@@ -2641,8 +2790,9 @@
     const classroomClient = createClassroomClient({
       onConnectionChange(isConn, lanAvail) {
         lanStatusEl.classList.toggle('online', isConn);
+        wbClassroom.setConnected(isConn);
         if (isConn) {
-          lanStatusEl.textContent = `LAN: Conectado (${classroomRole.toUpperCase()} · Modo ${classroomMode})`;
+          lanStatusEl.textContent = `LAN: Conectado (${classroomRole.toUpperCase()} · Modo ${classroomMode} · Rev #${wbClassroom.localRevision})`;
         } else if (lanAvail) {
           lanStatusEl.textContent = 'LAN: Estación Maestra detectada (en pausa)';
         } else {
@@ -2652,8 +2802,13 @@
       onStatus(st) {
         if (!st) return;
         const c = st.clients || {};
+        const wbRev = st.workbench ? st.workbench.revision : 0;
         lanStatusEl.classList.add('online');
-        lanStatusEl.textContent = `LAN OK · Modo ${st.mode} · Alumnos:${c.students ?? 0} · IMU:${st.imu_hz ?? 0}Hz`;
+        lanStatusEl.textContent = `LAN OK · Modo ${st.mode} · Rev #${wbRev} · Alumnos:${c.students ?? 0}`;
+      },
+      onWorkbench(env) {
+        if (!env || classroomRole !== 'student') return;
+        wbClassroom.receiveEnvelope(env);
       },
       onState(st) {
         if (!st || classroomRole !== 'student') return;
@@ -2661,15 +2816,15 @@
           classroomMode = st.mode;
           syncClassroomUi();
         }
-        if (st.lab && st.lab !== activeLabId && ['arm', 'atom', 'network'].includes(st.lab)) {
+        if (!workbenchEnabled && st.lab && st.lab !== activeLabId && ['arm', 'atom', 'network'].includes(st.lab)) {
           switchLab(st.lab);
         }
-        if (st.arm && activeLabId === 'arm') {
+        if (!workbenchEnabled && st.arm && activeLabId === 'arm') {
           targetX = Number(st.arm.targetX ?? targetX);
           targetY = Number(st.arm.targetY ?? targetY);
           useElbowUp = Boolean(st.arm.useElbowUp);
         }
-        if (classroomMode === 'A' && st.camera && Array.isArray(st.camera.pos) && Array.isArray(st.camera.target)) {
+        if (!workbenchEnabled && classroomMode === 'A' && st.camera && Array.isArray(st.camera.pos) && Array.isArray(st.camera.target)) {
           setCameraPose(st.camera.pos, st.camera.target);
         } else if (classroomMode === 'B1') {
           applyClassroomCameraIfNeeded();
@@ -2683,6 +2838,41 @@
         applyClassroomCameraIfNeeded();
       },
     });
+
+    async function connectClassroomRole(nextRole) {
+      const sid = (inpWbSession && inpWbSession.value.trim()) || 'aula-demo-01';
+      wbClassroom.setRole(nextRole, sid);
+      if (nextRole === 'solo') {
+        classroomClient.disconnect();
+        return;
+      }
+      if (nextRole === 'master') {
+        const tokenHint = inpWbToken ? inpWbToken.value.trim() : '';
+        const claimed = await classroomClient.claimTeacherSession(tokenHint);
+        if (claimed && claimed.ok) {
+          wbClassroom.setTeacherAuth(claimed.session, claimed.revision, claimed.teacherToken);
+          await classroomClient.connect('master', classroomZone, { session: claimed.session });
+          const adapter = getActiveWorkbenchAdapter();
+          if (adapter && typeof adapter.snapshot === 'function') {
+            publishMasterWorkbenchCommit({
+              lab: activeLabId,
+              snapshot: adapter.snapshot(),
+              focusId: workbenchSession.selectedPartId,
+              status: 'SESSION_READY',
+              forceSnapshot: true,
+            });
+          }
+        } else {
+          wbClassroom.setTeacherAuth(sid, 0, null);
+          lanStatusEl.textContent = 'LAN: Token docente requerido (ver consola de station/server.py)';
+        }
+        return;
+      }
+      await classroomClient.connect('student', classroomZone, {
+        session: sid,
+        since: wbClassroom.localRevision > 0 ? wbClassroom.localRevision : undefined,
+      });
+    }
 
     selOstPreset.onchange = () => {
       ostConfig = createOstConfig({
@@ -2704,8 +2894,7 @@
       b.onclick = async () => {
         classroomRole = b.dataset.role;
         syncClassroomUi();
-        if (classroomRole === 'solo') classroomClient.disconnect();
-        else await classroomClient.connect(classroomRole, classroomZone);
+        await connectClassroomRole(classroomRole);
       };
     });
     cmodeBtns.forEach((b) => {
@@ -2720,7 +2909,7 @@
         classroomZone = b.dataset.zone;
         syncClassroomUi();
         if (classroomMode === 'B1') applyClassroomCameraIfNeeded();
-        if (classroomRole === 'student') classroomClient.connect('student', classroomZone);
+        if (classroomRole === 'student') connectClassroomRole('student');
       };
     });
     btnMjpegStream.onclick = () => {
@@ -2748,16 +2937,11 @@
     sImuYaw.oninput = applyManualImuSliders;
     sImuPitch.oninput = applyManualImuSliders;
 
-    if (urlParams.has('ost') || urlParams.has('role') || urlParams.has('cmode')) {
+    if (urlParams.has('ost') || urlParams.has('role') || urlParams.has('cmode') || urlParams.has('session')) {
       ostDrawer.open = true;
     }
     applyOstUiState();
     syncClassroomUi();
-    if (classroomRole !== 'solo') {
-      classroomClient.connect(classroomRole, classroomZone);
-    } else {
-      classroomClient.probeLan();
-    }
 
     window.addEventListener('beforeunload', () => {
       stopCamControl();
@@ -2974,9 +3158,9 @@
         renderer.render(scene, camera);
       }
 
-      // Sincronización LAN de Estación Maestra (Estrategia Híbrida JSON + MJPEG/UDP opcional)
+      // Sincronización LAN de Estación Maestra (en vista clásica usa /api/state; en Workbench usa commits confirmados)
       if (classroomRole === 'master' && classroomClient.isLanAvailable()) {
-        if (nowPerf - lastStatePushMs > 65) {
+        if (!workbenchEnabled && nowPerf - lastStatePushMs > 65) {
           lastStatePushMs = nowPerf;
           classroomClient.publishState({
             mode: classroomMode,
@@ -3024,6 +3208,11 @@
       switchLab(initialLab);
     } else {
       syncWorkbenchUiForActiveLab();
+    }
+    if (classroomRole !== 'solo') {
+      connectClassroomRole(classroomRole);
+    } else {
+      classroomClient.probeLan();
     }
     perfMon.recordLoadTime(performance.now() - initStartMs);
     renderer.setAnimationLoop(renderFrame);

@@ -1963,3 +1963,150 @@ console.log('[PASS] 32. Entrega 2 Robotics Lab Workbench validada (3 ciclos sin 
   }
 }
 console.log('[PASS] 33. Estabilizador anatómico multi-mano validado (2 manos, arbitraje activo vs teléfono, 0 puntos extraños, One-Euro y pellizco invariante)');
+
+// 34. Entrega 3 — Aula Workbench HTTP/SSE (web/workbench/classroom.js + integración holo.html y ost/classroom.js)
+{
+  const wbClsMod = await import('../CABE_2R_UNC/web/workbench/classroom.js');
+
+  // 1. Validación estricta de sobres: rechaza esquema inválido, NaN, __proto__, rutas '..' y URIs peligrosas
+  const baseValidEnv = {
+    schema: wbClsMod.WORKBENCH_CLASSROOM_SCHEMA,
+    session: 'aula-demo-01',
+    revision: 1,
+    baseRevision: 0,
+    resourceVersion: wbClsMod.WORKBENCH_RESOURCE_VERSION,
+    lab: 'network',
+    type: 'snapshot',
+    payload: {
+      snapshot: { schema: 'parallax.workbench.network.v1', ports: { 'sw1:eth1': 'c1' } },
+      focusId: 'sw1:eth1',
+      instruction: 'Inspecciona el puerto P01',
+      status: 'LINK_UP',
+    },
+  };
+  if (!wbClsMod.validateClassroomEnvelope(baseValidEnv).ok) {
+    throw new Error('Sobre válido de aula fue rechazado');
+  }
+  const badProto = JSON.parse('{"schema":"parallax.workbench.classroom.v1","session":"aula-demo-01","revision":1,"baseRevision":0,"lab":"network","type":"delta","payload":{"delta":{"__proto__":{"polluted":true}}}}');
+  if (wbClsMod.validateClassroomEnvelope(badProto).ok) {
+    throw new Error('validateClassroomEnvelope debe rechazar __proto__');
+  }
+  const badNaN = { ...baseValidEnv, payload: { ...baseValidEnv.payload, snapshot: { x: Number.NaN } } };
+  if (wbClsMod.validateClassroomEnvelope(badNaN).ok) throw new Error('validateClassroomEnvelope debe rechazar NaN');
+  const badFocus = { ...baseValidEnv, payload: { ...baseValidEnv.payload, focusId: '../secret' } };
+  if (wbClsMod.validateClassroomEnvelope(badFocus).ok) throw new Error('validateClassroomEnvelope debe rechazar focusId con ..');
+  const badUri = { ...baseValidEnv, payload: { ...baseValidEnv.payload, instruction: 'javascript:alert(1)' } };
+  if (wbClsMod.validateClassroomEnvelope(badUri).ok) throw new Error('validateClassroomEnvelope debe rechazar URI javascript:');
+
+  // 2. Delta compacto y reconstrucción exacta (incluyendo eliminación de claves con __replace__)
+  const snapA = { schema: 'parallax.workbench.network.v1', ports: { p1: 'c1', p2: 'c2' }, arp: { '192.0.2.20': '02:aa' } };
+  const snapB = { schema: 'parallax.workbench.network.v1', ports: { p1: 'c1', p2: null }, arp: {} };
+  const deltaAB = wbClsMod.computeSnapshotDelta(snapA, snapB);
+  const rebuiltB = wbClsMod.applySnapshotDelta(snapA, deltaAB);
+  if (rebuiltB.ports.p2 !== null || Object.keys(rebuiltB.arp).length !== 0 || rebuiltB.ports.p1 !== 'c1') {
+    throw new Error(`applySnapshotDelta no reconstruyó estado exacto: ${JSON.stringify(rebuiltB)}`);
+  }
+
+  // 3. Dos alumnos sincronizados + duplicado ignorado + sesión ajena ignorada + hueco recuperado + práctica local aislada
+  const teacher = new wbClsMod.WorkbenchClassroomSync({ role: 'master', sessionId: 'aula-unc-01' });
+  teacher.setTeacherAuth('aula-unc-01', 0, 'tok-local');
+
+  const appliedA = [];
+  const appliedB = [];
+  let resyncRequestsB = 0;
+  let serverCanonical = null;
+  const studentA = new wbClsMod.WorkbenchClassroomSync({
+    role: 'student',
+    sessionId: 'aula-unc-01',
+    onApplyState: (s) => appliedA.push(s),
+  });
+  const studentB = new wbClsMod.WorkbenchClassroomSync({
+    role: 'student',
+    sessionId: 'aula-unc-01',
+    onApplyState: (s) => appliedB.push(s),
+    onRequestSnapshot: () => {
+      resyncRequestsB++;
+      if (serverCanonical) studentB.receiveEnvelope(serverCanonical);
+    },
+  });
+
+  // Rev 1 (snapshot)
+  const commit1 = teacher.buildTeacherCommit({ lab: 'network', snapshot: snapA, focusId: 'sw1:eth2', instruction: 'Paso 1', status: 'LINK_UP' });
+  const env1 = { ...commit1, revision: 1 };
+  teacher.markTeacherCommitAccepted(env1, snapA);
+  serverCanonical = env1;
+  studentA.receiveEnvelope(env1);
+  studentB.receiveEnvelope(env1);
+
+  // Rev 2 (delta: desconectar p2)
+  const commit2 = teacher.buildTeacherCommit({ lab: 'network', snapshot: snapB, focusId: 'sw1:eth2', instruction: 'P02 desconectado', status: 'LINK_DOWN' });
+  if (commit2.type !== 'delta') throw new Error(`Rev 2 debía ser delta compacto, fue ${commit2.type}`);
+  const env2 = { ...commit2, revision: 2 };
+  teacher.markTeacherCommitAccepted(env2, snapB);
+  serverCanonical = { ...env2, type: 'snapshot', payload: { snapshot: snapB, focusId: 'sw1:eth2', instruction: 'P02 desconectado', status: 'LINK_DOWN' } };
+  studentA.receiveEnvelope(env2);
+  studentB.receiveEnvelope(env2);
+
+  if (studentA.localRevision !== 2 || studentB.localRevision !== 2) {
+    throw new Error('Ambos alumnos deben estar sincronizados en rev 2');
+  }
+  if (appliedA[appliedA.length - 1].snapshot.ports.p2 !== null || appliedB[appliedB.length - 1].snapshot.ports.p2 !== null) {
+    throw new Error('Delta rev 2 no replicó desconexión en ambos alumnos');
+  }
+
+  // Duplicado rev 2 y sesión ajena -> ignorados sin reaplicar
+  const dupRes = studentA.receiveEnvelope(env2);
+  const forRes = studentA.receiveEnvelope({ ...env2, session: 'aula-ajena', revision: 99 });
+  if (dupRes.action !== 'duplicate_ignored' || forRes.action !== 'ignored_foreign_session') {
+    throw new Error(`Deduplicación/sesión falló: ${JSON.stringify({ dupRes, forRes })}`);
+  }
+  if (studentA.metrics.duplicatesIgnored !== 1 || studentA.metrics.foreignSessionIgnored !== 1) {
+    throw new Error('Contadores de duplicado/sesión ajena inconsistentes');
+  }
+
+  // Simular pérdida de rev 3 en alumno B y entrega de rev 4 (baseRevision: 3) -> detecta hueco y recupera por instantánea
+  const snapC = { schema: 'parallax.workbench.network.v1', ports: { p1: 'c1', p2: 'c2' }, arp: {} };
+  const commit3 = teacher.buildTeacherCommit({ lab: 'network', snapshot: snapC, focusId: 'sw1:eth2', instruction: 'Deshacer', status: 'UNDO' });
+  const env3 = { ...commit3, revision: 3 };
+  teacher.markTeacherCommitAccepted(env3, snapC);
+  studentA.receiveEnvelope(env3); // A recibe rev 3, B la pierde
+
+  const snapD = { schema: 'parallax.workbench.network.v1', ports: { p1: 'c1', p2: 'c2' }, arp: { '192.0.2.20': '02:bb' } };
+  const commit4 = teacher.buildTeacherCommit({ lab: 'network', snapshot: snapD, focusId: 'sw1:eth1', instruction: 'Ping OK', status: 'OK' });
+  const env4 = { ...commit4, revision: 4 };
+  teacher.markTeacherCommitAccepted(env4, snapD);
+  serverCanonical = { ...env4, type: 'snapshot', payload: { snapshot: snapD, focusId: 'sw1:eth1', instruction: 'Ping OK', status: 'OK' } };
+  studentA.receiveEnvelope(env4);
+  const gapRes = studentB.receiveEnvelope(env4);
+  if (gapRes.action !== 'gap_detected_resync' || resyncRequestsB !== 1 || studentB.localRevision !== 4) {
+    throw new Error(`Recuperación de hueco en alumno B falló: ${JSON.stringify({ gapRes, resyncRequestsB, revB: studentB.localRevision })}`);
+  }
+
+  // Desconexión marca réplica desactualizada conservando último estado coherente; práctica local no se sobreescribe ni reenvía
+  studentA.handleDisconnect();
+  if (studentA.syncStatus !== 'stale' || studentA.localRevision !== 4) {
+    throw new Error('Desconexión debía marcar stale conservando rev 4');
+  }
+  studentA.enterLocalPractice();
+  const commit5 = teacher.buildTeacherCommit({ lab: 'atom', snapshot: { schema: 'parallax.workbench.atom.v1', atomic: { z: 6, n: 6, e: 6 } }, focusId: 'atom.nucleus', status: 'LAB_SWITCH' });
+  const env5 = { ...commit5, revision: 5 };
+  teacher.markTeacherCommitAccepted(env5, commit5.payload.snapshot);
+  const defRes = studentA.receiveEnvelope(env5);
+  if (defRes.action !== 'deferred_local_practice' || studentA.localRevision !== 4 || studentA.pendingRemoteRevision !== 5) {
+    throw new Error(`Práctica local no debía sobreescribirse: ${JSON.stringify({ defRes, rev: studentA.localRevision, pend: studentA.pendingRemoteRevision })}`);
+  }
+  studentA.setConnected(true);
+  if (studentA.syncStatus !== 'local_practice') {
+    throw new Error('Al reconectar en práctica local no debe auto-reenviar ni sobrescribir sin acción del alumno');
+  }
+
+  // Integración en holo.html y ost/classroom.js
+  const ostClsTxt = fs.readFileSync(path.join(webRoot, 'ost/classroom.js'), 'utf8');
+  for (const tok of ['onWorkbench', 'claimTeacherSession', 'fetchWorkbenchSnapshot', 'commitWorkbenchEnvelope', '/api/workbench/commit']) {
+    if (!ostClsTxt.includes(tok)) throw new Error(`Falta extensión Entrega 3 (${tok}) en web/ost/classroom.js`);
+  }
+  for (const tok of ['WorkbenchClassroomSync', 'applyRemoteSnapshot', 'publishMasterWorkbenchCommit', 'enterLocalPractice', 'resyncClassroom', 'inp-wb-session']) {
+    if (!holoHtml.includes(tok)) throw new Error(`Falta integración Entrega 3 (${tok}) en web/holo.html`);
+  }
+}
+console.log('[PASS] 34. Entrega 3 Aula Workbench HTTP/SSE validada (2 clientes, deduplicación, sesión ajena, hueco→instantánea, stale y práctica local)');

@@ -130,6 +130,7 @@ export function createClassroomClient(callbacks = {}) {
   let clientId = 'web-' + Math.random().toString(36).slice(2, 8);
   let role = 'solo'; // 'solo' | 'master' | 'student'
   let zone = 'front';
+  let sessionId = 'aula-demo-01';
   let lastStatus = null;
 
   async function probeLan() {
@@ -159,10 +160,13 @@ export function createClassroomClient(callbacks = {}) {
     if (callbacks.onConnectionChange) callbacks.onConnectionChange(false, lanAvailable);
   }
 
-  async function connect(nextRole, nextZone = 'front') {
+  async function connect(nextRole, nextZone = 'front', opts = {}) {
     disconnect();
     role = nextRole;
     zone = nextZone;
+    if (opts && typeof opts.session === 'string' && opts.session) {
+      sessionId = opts.session;
+    }
     if (role === 'solo') return false;
 
     const ok = await probeLan();
@@ -171,7 +175,10 @@ export function createClassroomClient(callbacks = {}) {
       return false;
     }
 
-    const q = new URLSearchParams({ role, zone, id: clientId });
+    const q = new URLSearchParams({ role, zone, id: clientId, session: sessionId });
+    if (opts && Number.isInteger(opts.since) && opts.since >= 0) {
+      q.set('since', String(opts.since));
+    }
     eventSource = new EventSource(`/api/events?${q.toString()}`);
     eventSource.onopen = () => {
       connected = true;
@@ -184,7 +191,8 @@ export function createClassroomClient(callbacks = {}) {
     eventSource.onmessage = (ev) => {
       try {
         const msg = JSON.parse(ev.data);
-        if (msg.type === 'state' && callbacks.onState) callbacks.onState(msg.payload);
+        if (msg.type === 'workbench' && callbacks.onWorkbench) callbacks.onWorkbench(msg.payload);
+        else if (msg.type === 'state' && callbacks.onState) callbacks.onState(msg.payload);
         else if (msg.type === 'imu' && callbacks.onImu) callbacks.onImu(msg.payload);
         else if (msg.type === 'status' && callbacks.onStatus) callbacks.onStatus(msg.payload);
       } catch {
@@ -192,6 +200,61 @@ export function createClassroomClient(callbacks = {}) {
       }
     };
     return true;
+  }
+
+  async function claimTeacherSession(tokenHint = null) {
+    if (!lanAvailable) {
+      const ok = await probeLan();
+      if (!ok) return { ok: false, error: 'lan_unavailable' };
+    }
+    try {
+      const headers = {};
+      if (typeof tokenHint === 'string' && tokenHint.trim()) {
+        headers['X-Parallax-Teacher-Token'] = tokenHint.trim();
+      }
+      const res = await fetch('/api/workbench/claim', { method: 'POST', headers });
+      const data = await res.json();
+      if (res.ok && data && data.ok) {
+        if (data.session) sessionId = data.session;
+        return data;
+      }
+      return { ok: false, status: res.status, error: (data && data.error) || 'claim_failed' };
+    } catch {
+      return { ok: false, error: 'network_error' };
+    }
+  }
+
+  async function fetchWorkbenchSnapshot(reqSession = null) {
+    if (!lanAvailable) return null;
+    try {
+      const sid = reqSession || sessionId;
+      const q = new URLSearchParams({ session: sid });
+      const res = await fetch(`/api/workbench/snapshot?${q.toString()}`, { cache: 'no-store' });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async function commitWorkbenchEnvelope(envelope, teacherToken) {
+    if (!lanAvailable || role !== 'master' || !teacherToken) {
+      return { ok: false, error: 'not_authorized_master' };
+    }
+    try {
+      const res = await fetch('/api/workbench/commit', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Parallax-Teacher-Token': teacherToken,
+        },
+        body: JSON.stringify(envelope),
+      });
+      const data = await res.json();
+      return { status: res.status, ...data };
+    } catch {
+      return { ok: false, error: 'network_error' };
+    }
   }
 
   async function publishState(payload) {
@@ -238,6 +301,7 @@ export function createClassroomClient(callbacks = {}) {
 
   return {
     getClientId: () => clientId,
+    getSessionId: () => sessionId,
     isConnected: () => connected,
     isLanAvailable: () => lanAvailable,
     getLastStatus: () => lastStatus,
@@ -247,5 +311,8 @@ export function createClassroomClient(callbacks = {}) {
     publishState,
     publishImu,
     publishFrame,
+    claimTeacherSession,
+    fetchWorkbenchSnapshot,
+    commitWorkbenchEnvelope,
   };
 }

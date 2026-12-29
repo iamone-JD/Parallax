@@ -11,9 +11,13 @@ Implementa:
 
 from __future__ import annotations
 
+from collections import deque
+import hmac
 import json
 import math
 import queue
+import re
+import secrets
 import struct
 import threading
 import time
@@ -30,6 +34,137 @@ DEFAULT_MAX_UDP_PAYLOAD = 1150
 VALID_MODES = ('A', 'B1', 'B2')
 VALID_ZONES = ('front', 'right', 'back', 'left')
 MAX_B2_VIDEO_CLIENTS = 4
+
+WORKBENCH_CLASSROOM_SCHEMA = 'parallax.workbench.classroom.v1'
+WORKBENCH_RESOURCE_VERSION = 'v2.6'
+VALID_WORKBENCH_LABS = ('arm', 'atom', 'network')
+VALID_WORKBENCH_TYPES = ('snapshot', 'delta')
+MAX_WORKBENCH_HISTORY = 64
+MAX_WORKBENCH_PAYLOAD_BYTES = 32 * 1024
+MAX_WORKBENCH_JSON_DEPTH = 10
+
+_SESSION_RE = re.compile(r'^[A-Za-z0-9_-]{1,48}$')
+_ID_RE = re.compile(r'^[A-Za-z0-9._:-]{1,64}$')
+_STATUS_RE = re.compile(r'^[A-Za-z0-9_-]{1,48}$')
+_FORBIDDEN_KEYS = frozenset({'__proto__', 'constructor', 'prototype'})
+_UNSAFE_URI_RE = re.compile(r'^(?:javascript:|data:|vbscript:|file:|http://)', re.IGNORECASE)
+
+
+def _validate_json_tree(value: Any, depth: int = 0) -> bool:
+    """Valida recursivamente que una estructura JSON tenga solo valores finitos y claves seguras."""
+    if depth > MAX_WORKBENCH_JSON_DEPTH:
+        return False
+    if value is None or isinstance(value, bool):
+        return True
+    if isinstance(value, (int, float)):
+        return math.isfinite(value)
+    if isinstance(value, str):
+        if len(value) > 512:
+            return False
+        if _UNSAFE_URI_RE.match(value.strip()):
+            return False
+        return True
+    if isinstance(value, list):
+        if len(value) > 256:
+            return False
+        return all(_validate_json_tree(item, depth + 1) for item in value)
+    if isinstance(value, dict):
+        if len(value) > 128:
+            return False
+        for k, v in value.items():
+            if not isinstance(k, str) or not k or len(k) > 96 or k in _FORBIDDEN_KEYS:
+                return False
+            if not _validate_json_tree(v, depth + 1):
+                return False
+        return True
+    return False
+
+
+def _merge_snapshot_delta(base_snap: dict[str, Any] | None, delta: dict[str, Any]) -> dict[str, Any]:
+    """Aplica un delta compacto sobre la instantánea previa del laboratorio sin mutar la original."""
+    merged = json.loads(json.dumps(base_snap)) if isinstance(base_snap, dict) else {}
+    for k, v in delta.items():
+        if k in _FORBIDDEN_KEYS:
+            continue
+        if isinstance(v, dict) and isinstance(merged.get(k), dict) and not v.get('__replace__'):
+            merged[k] = _merge_snapshot_delta(merged[k], v)
+        else:
+            if isinstance(v, dict) and '__replace__' in v:
+                cleaned = {ck: cv for ck, cv in v.items() if ck != '__replace__'}
+                merged[k] = cleaned
+            else:
+                merged[k] = v
+    return merged
+
+
+def sanitize_session_id(raw: str | None, fallback: str = 'aula-demo-01') -> str:
+    if isinstance(raw, str) and _SESSION_RE.match(raw):
+        return raw
+    return fallback
+
+
+def validate_workbench_commit(data: Any) -> tuple[bool, str]:
+    """Valida contrato, tipos finitos, IDs seguros y tamaño de un commit docente Workbench."""
+    if not isinstance(data, dict):
+        return False, 'expected_object'
+    if data.get('schema') != WORKBENCH_CLASSROOM_SCHEMA:
+        return False, 'invalid_schema'
+    session = data.get('session')
+    if not isinstance(session, str) or not _SESSION_RE.match(session):
+        return False, 'invalid_session'
+    lab = data.get('lab')
+    if lab not in VALID_WORKBENCH_LABS:
+        return False, 'invalid_lab'
+    msg_type = data.get('type')
+    if msg_type not in VALID_WORKBENCH_TYPES:
+        return False, 'invalid_type'
+    base_rev = data.get('baseRevision')
+    if isinstance(base_rev, bool) or not isinstance(base_rev, int) or base_rev < 0:
+        return False, 'invalid_base_revision'
+
+    payload = data.get('payload')
+    if not isinstance(payload, dict):
+        return False, 'invalid_payload'
+    if payload.get('rejected') is True:
+        return False, 'rejected_operation_not_publishable'
+
+    focus_id = payload.get('focusId')
+    if focus_id is not None and (not isinstance(focus_id, str) or not _ID_RE.match(focus_id) or '..' in focus_id):
+        return False, 'invalid_focus_id'
+
+    instruction = payload.get('instruction')
+    if instruction is not None:
+        if not isinstance(instruction, str) or len(instruction) > 240:
+            return False, 'invalid_instruction'
+        if _UNSAFE_URI_RE.match(instruction.strip()):
+            return False, 'unsafe_instruction'
+
+    status = payload.get('status')
+    if status is not None and (not isinstance(status, str) or not _STATUS_RE.match(status)):
+        return False, 'invalid_status'
+
+    if msg_type == 'snapshot':
+        snap = payload.get('snapshot')
+        if not isinstance(snap, dict) or not _validate_json_tree(snap):
+            return False, 'invalid_snapshot'
+    else:
+        has_state_delta = isinstance(payload.get('delta'), dict)
+        has_snap = isinstance(payload.get('snapshot'), dict)
+        has_guidance = (focus_id is not None) or (instruction is not None) or (status is not None)
+        if not (has_state_delta or has_snap or has_guidance):
+            return False, 'empty_delta'
+        if has_state_delta and not _validate_json_tree(payload['delta']):
+            return False, 'invalid_delta'
+        if has_snap and not _validate_json_tree(payload['snapshot']):
+            return False, 'invalid_snapshot'
+
+    if not _validate_json_tree(payload):
+        return False, 'invalid_payload_tree'
+
+    encoded_len = len(json.dumps(data, ensure_ascii=False).encode('utf-8'))
+    if encoded_len > MAX_WORKBENCH_PAYLOAD_BYTES:
+        return False, 'payload_too_large'
+    return True, 'ok'
 
 
 def pack_imu_binary(device_num: int, yaw: float, pitch: float, roll: float, tof_mm: float = 450.0) -> bytes:
@@ -170,14 +305,17 @@ class SseSubscriber:
     client_id: str
     role: str
     zone: str
+    session: str = 'aula-demo-01'
     out_queue: queue.Queue = field(default_factory=lambda: queue.Queue(maxsize=24))
     connected_at: float = field(default_factory=time.time)
+    dropped_wb_events: int = 0
+    resync_snapshots: int = 0
 
 
 class ClassroomHub:
-    """Núcleo thread-safe de la Estación Maestra Parallax (Modos A, B1, B2 y telemetría LAN)."""
+    """Núcleo thread-safe de la Estación Maestra Parallax (Modos A, B1, B2 y Aula Workbench HTTP/SSE)."""
 
-    def __init__(self) -> None:
+    def __init__(self, session_id: str = 'aula-demo-01', teacher_token: str | None = None) -> None:
         self._lock = threading.Lock()
         self.mode: str = 'A'
         self.latest_state: dict[str, Any] = {
@@ -193,14 +331,187 @@ class ClassroomHub:
         self._imu_timestamps: list[float] = []
         self._started_at: float = time.time()
 
-    def register_sse(self, client_id: str, role: str, zone: str) -> SseSubscriber:
+        # Estado autoritativo del Aula Workbench (Entrega 3 — revisiones ordenadas e instantáneas)
+        self.wb_session: str = sanitize_session_id(session_id)
+        self.teacher_token: str = teacher_token if (isinstance(teacher_token, str) and len(teacher_token) >= 8) else secrets.token_urlsafe(18)
+        self.wb_revision: int = 0
+        self.wb_lab: str = 'network'
+        self.wb_snapshot: dict[str, Any] | None = None
+        self.wb_focus_id: str | None = None
+        self.wb_instruction: str = ''
+        self.wb_status: str = 'READY'
+        self.wb_history: deque[dict[str, Any]] = deque(maxlen=MAX_WORKBENCH_HISTORY)
+        self.wb_commits_accepted: int = 0
+        self.wb_commits_rejected: int = 0
+        self.wb_bytes_broadcast: int = 0
+        self.wb_last_msg_bytes: int = 0
+        self.wb_dropped_events: int = 0
+        self.wb_resync_snapshots: int = 0
+
+    def verify_teacher_token(self, token: str | None) -> bool:
+        if not isinstance(token, str) or not token:
+            return False
+        return hmac.compare_digest(self.teacher_token, token)
+
+    def _build_workbench_snapshot_locked(self) -> dict[str, Any]:
+        return {
+            'schema': WORKBENCH_CLASSROOM_SCHEMA,
+            'session': self.wb_session,
+            'revision': self.wb_revision,
+            'baseRevision': max(0, self.wb_revision - 1),
+            'resourceVersion': WORKBENCH_RESOURCE_VERSION,
+            'lab': self.wb_lab,
+            'type': 'snapshot',
+            'payload': {
+                'snapshot': json.loads(json.dumps(self.wb_snapshot)) if self.wb_snapshot is not None else None,
+                'focusId': self.wb_focus_id,
+                'instruction': self.wb_instruction,
+                'status': self.wb_status,
+            },
+        }
+
+    def get_workbench_snapshot(self, session_id: str | None = None) -> dict[str, Any] | None:
+        with self._lock:
+            if session_id and session_id != self.wb_session:
+                return None
+            return self._build_workbench_snapshot_locked()
+
+    def commit_workbench(self, data: dict[str, Any], token: str | None) -> tuple[int, dict[str, Any]]:
+        """Valida, versiona (revisión monotónica) y difunde por SSE un cambio confirmado del docente."""
+        if not self.verify_teacher_token(token):
+            with self._lock:
+                self.wb_commits_rejected += 1
+            return 403, {'ok': False, 'error': 'unauthorized_sender'}
+
+        ok, reason = validate_workbench_commit(data)
+        if not ok:
+            with self._lock:
+                self.wb_commits_rejected += 1
+            return 400, {'ok': False, 'error': reason}
+
+        with self._lock:
+            if data['session'] != self.wb_session:
+                self.wb_commits_rejected += 1
+                return 404, {'ok': False, 'error': 'session_mismatch', 'session': self.wb_session}
+
+            base_rev = int(data['baseRevision'])
+            if base_rev != self.wb_revision:
+                self.wb_commits_rejected += 1
+                return 409, {
+                    'ok': False,
+                    'error': 'revision_mismatch',
+                    'revision': self.wb_revision,
+                    'expectedBaseRevision': self.wb_revision,
+                }
+
+            payload = data['payload']
+            next_lab = data['lab']
+            msg_type = data['type']
+            lab_changed = next_lab != self.wb_lab
+
+            # Actualizar estado canónico del servidor (para instantáneas y recuperación de clientes lentos)
+            if msg_type == 'snapshot':
+                self.wb_snapshot = json.loads(json.dumps(payload['snapshot']))
+            else:
+                if isinstance(payload.get('snapshot'), dict):
+                    self.wb_snapshot = json.loads(json.dumps(payload['snapshot']))
+                elif isinstance(payload.get('delta'), dict):
+                    base_for_merge = None if lab_changed else self.wb_snapshot
+                    self.wb_snapshot = _merge_snapshot_delta(base_for_merge, payload['delta'])
+                elif lab_changed:
+                    self.wb_commits_rejected += 1
+                    return 400, {'ok': False, 'error': 'snapshot_required_on_lab_change'}
+
+            self.wb_lab = next_lab
+            self.latest_state['lab'] = next_lab
+            if 'focusId' in payload:
+                self.wb_focus_id = payload['focusId']
+            if 'instruction' in payload and payload['instruction'] is not None:
+                self.wb_instruction = payload['instruction'].strip()
+            if 'status' in payload and payload['status'] is not None:
+                self.wb_status = payload['status']
+
+            self.wb_revision += 1
+            self.wb_commits_accepted += 1
+
+            out_payload: dict[str, Any] = {
+                'focusId': self.wb_focus_id,
+                'instruction': self.wb_instruction,
+                'status': self.wb_status,
+            }
+            if msg_type == 'snapshot':
+                out_payload['snapshot'] = json.loads(json.dumps(self.wb_snapshot))
+            else:
+                if isinstance(payload.get('delta'), dict):
+                    out_payload['delta'] = json.loads(json.dumps(payload['delta']))
+                elif isinstance(payload.get('snapshot'), dict):
+                    out_payload['snapshot'] = json.loads(json.dumps(payload['snapshot']))
+                if isinstance(payload.get('action'), dict):
+                    out_payload['action'] = json.loads(json.dumps(payload['action']))
+
+            envelope = {
+                'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                'session': self.wb_session,
+                'revision': self.wb_revision,
+                'baseRevision': base_rev,
+                'resourceVersion': WORKBENCH_RESOURCE_VERSION,
+                'lab': self.wb_lab,
+                'type': msg_type,
+                'ts': round(time.time(), 3),
+                'payload': out_payload,
+            }
+            self.wb_history.append(envelope)
+
+            msg = {'type': 'workbench', 'id': self.wb_revision, 'payload': envelope}
+            encoded_bytes = len(json.dumps(msg, ensure_ascii=False).encode('utf-8'))
+            self.wb_last_msg_bytes = encoded_bytes
+
+            subs = [s for s in self.subscribers.values() if s.role == 'student' and s.session == self.wb_session]
+            snapshot_fallback = self._build_workbench_snapshot_locked()
+
+        for sub in subs:
+            self._enqueue_workbench(sub, msg, encoded_bytes, snapshot_fallback)
+
+        return 200, {'ok': True, 'revision': envelope['revision'], 'envelope': envelope}
+
+    def register_sse(
+        self,
+        client_id: str,
+        role: str,
+        zone: str,
+        session: str | None = None,
+        since_revision: int | None = None,
+    ) -> SseSubscriber:
         clean_role = role if role in ('master', 'student') else 'student'
         clean_zone = zone if zone in VALID_ZONES else 'front'
-        sub = SseSubscriber(client_id=client_id[:32], role=clean_role, zone=clean_zone)
+        clean_session = sanitize_session_id(session, fallback=self.wb_session)
+        sub = SseSubscriber(client_id=client_id[:32], role=clean_role, zone=clean_zone, session=clean_session)
+
+        initial_msgs: list[dict[str, Any]] = []
         with self._lock:
             self.subscribers[sub.client_id] = sub
-            initial = {'type': 'state', 'payload': dict(self.latest_state)}
-        self._enqueue(sub, initial)
+            initial_msgs.append({'type': 'state', 'payload': dict(self.latest_state)})
+
+            # Resolver carrera entre instantánea y suscripción dentro del mismo lock atómico
+            if clean_role == 'student' and clean_session == self.wb_session and self.wb_revision > 0:
+                if since_revision is not None and since_revision == self.wb_revision:
+                    # El cliente ya está al día: no enviar duplicados
+                    pass
+                elif (
+                    since_revision is not None
+                    and 0 < since_revision < self.wb_revision
+                    and self.wb_history
+                    and self.wb_history[0]['revision'] <= since_revision + 1
+                ):
+                    for env in self.wb_history:
+                        if env['revision'] > since_revision:
+                            initial_msgs.append({'type': 'workbench', 'id': env['revision'], 'payload': env})
+                else:
+                    snap_env = self._build_workbench_snapshot_locked()
+                    initial_msgs.append({'type': 'workbench', 'id': snap_env['revision'], 'payload': snap_env})
+
+        for msg in initial_msgs:
+            self._enqueue(sub, msg)
         return sub
 
     def unregister_sse(self, client_id: str) -> None:
@@ -287,11 +598,76 @@ class ClassroomHub:
                     'udp_video_targets': len(self.udp_video_targets),
                     'b2_video_limit': MAX_B2_VIDEO_CLIENTS,
                 },
+                'workbench': {
+                    'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                    'session': self.wb_session,
+                    'revision': self.wb_revision,
+                    'resourceVersion': WORKBENCH_RESOURCE_VERSION,
+                    'lab': self.wb_lab,
+                    'focusId': self.wb_focus_id,
+                    'instruction': self.wb_instruction,
+                    'status': self.wb_status,
+                    'historySize': len(self.wb_history),
+                    'commitsAccepted': self.wb_commits_accepted,
+                    'commitsRejected': self.wb_commits_rejected,
+                    'bytesBroadcast': self.wb_bytes_broadcast,
+                    'lastMessageBytes': self.wb_last_msg_bytes,
+                    'droppedClientEvents': self.wb_dropped_events,
+                    'resyncSnapshotsSent': self.wb_resync_snapshots,
+                },
                 'imu_devices': len(self.latest_imu),
                 'imu_hz': imu_hz,
                 'frames_broadcast': self.frames_broadcast,
                 'avg_video_kbps': kbps,
             }
+
+    def _enqueue_workbench(
+        self,
+        sub: SseSubscriber,
+        msg: dict[str, Any],
+        encoded_bytes: int,
+        snapshot_fallback: dict[str, Any],
+    ) -> None:
+        """Encola un evento Workbench; si el cliente es lento y rebalsa su cola, lo recupera con 1 instantánea."""
+        try:
+            sub.out_queue.put_nowait(msg)
+            with self._lock:
+                self.wb_bytes_broadcast += encoded_bytes
+            return
+        except queue.Full:
+            pass
+
+        # Cliente lento: vaciar deltas atrasados y sustituir por una única instantánea autoritativa
+        drained = 0
+        kept: list[dict[str, Any]] = []
+        while True:
+            try:
+                old = sub.out_queue.get_nowait()
+                if old.get('type') == 'workbench':
+                    drained += 1
+                else:
+                    kept.append(old)
+            except queue.Empty:
+                break
+
+        resync_msg = {'type': 'workbench', 'id': snapshot_fallback['revision'], 'payload': snapshot_fallback}
+        resync_bytes = len(json.dumps(resync_msg, ensure_ascii=False).encode('utf-8'))
+        for item in kept[-4:]:
+            try:
+                sub.out_queue.put_nowait(item)
+            except queue.Full:
+                break
+        try:
+            sub.out_queue.put_nowait(resync_msg)
+        except queue.Full:
+            pass
+
+        sub.dropped_wb_events += max(1, drained)
+        sub.resync_snapshots += 1
+        with self._lock:
+            self.wb_dropped_events += max(1, drained)
+            self.wb_resync_snapshots += 1
+            self.wb_bytes_broadcast += resync_bytes
 
     @staticmethod
     def _enqueue(sub: SseSubscriber, msg: dict[str, Any]) -> None:

@@ -29,7 +29,12 @@ _ROOT = str(Path(__file__).resolve().parent.parent)
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from station.protocol import ClassroomHub, pack_mjpeg_udp_chunks, parse_imu_packet
+from station.protocol import (
+    ClassroomHub,
+    MAX_WORKBENCH_PAYLOAD_BYTES,
+    pack_mjpeg_udp_chunks,
+    parse_imu_packet,
+)
 
 MAX_JSON_BODY = 64 * 1024
 MAX_FRAME_BODY = 512 * 1024
@@ -47,6 +52,8 @@ class ParallaxMasterServer:
         udp_imu_port: int = 5005,
         udp_video_port: int = 5006,
         multicast_group: str = DEFAULT_MULTICAST,
+        session_id: str = 'aula-demo-01',
+        teacher_token: str | None = None,
     ) -> None:
         self.web_root = web_root.resolve()
         self.host = host
@@ -54,7 +61,7 @@ class ParallaxMasterServer:
         self.udp_imu_port = udp_imu_port
         self.udp_video_port = udp_video_port
         self.multicast_group = multicast_group
-        self.hub = ClassroomHub()
+        self.hub = ClassroomHub(session_id=session_id, teacher_token=teacher_token)
 
         self._stop_event = threading.Event()
         self._http_server: ThreadingHTTPServer | None = None
@@ -192,23 +199,51 @@ class ParallaxMasterServer:
                     self._send_json(200, status)
                     return
 
+                if parsed.path == '/api/workbench/snapshot':
+                    qs = parse_qs(parsed.query)
+                    req_session = (qs.get('session') or [None])[0]
+                    snap = server_ref.hub.get_workbench_snapshot(req_session)
+                    if snap is None:
+                        self._send_json(404, {'ok': False, 'error': 'session_not_found'})
+                        return
+                    self._send_json(200, snap)
+                    return
+
                 if parsed.path == '/api/events':
                     qs = parse_qs(parsed.query)
                     role = (qs.get('role') or ['student'])[0]
                     zone = (qs.get('zone') or ['front'])[0]
                     cid = (qs.get('id') or [f'sse-{int(time.time() * 1000)}'])[0]
-                    sub = server_ref.hub.register_sse(cid, role, zone)
+                    req_session = (qs.get('session') or [None])[0]
+                    since_raw = (qs.get('since') or [self.headers.get('Last-Event-ID')])[0]
+                    since_rev: int | None = None
+                    if since_raw is not None:
+                        try:
+                            val = int(str(since_raw).strip())
+                            if val >= 0:
+                                since_rev = val
+                        except ValueError:
+                            since_rev = None
+                    sub = server_ref.hub.register_sse(
+                        cid,
+                        role,
+                        zone,
+                        session=req_session,
+                        since_revision=since_rev,
+                    )
 
                     self.send_response(200)
                     self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
                     self.send_header('Cache-Control', 'no-cache')
                     self.send_header('Connection', 'keep-alive')
+                    self.send_header('X-Content-Type-Options', 'nosniff')
                     self.end_headers()
                     try:
                         while not server_ref._stop_event.is_set():
                             try:
                                 msg = sub.out_queue.get(timeout=0.5)
-                                line = f"data: {json.dumps(msg, ensure_ascii=False)}\n\n".encode('utf-8')
+                                id_prefix = f"id: {msg['id']}\n" if 'id' in msg else ''
+                                line = f"{id_prefix}data: {json.dumps(msg, ensure_ascii=False)}\n\n".encode('utf-8')
                                 self.wfile.write(line)
                                 self.wfile.flush()
                             except queue.Empty:
@@ -224,6 +259,40 @@ class ParallaxMasterServer:
 
             def do_POST(self) -> None:
                 parsed = urlparse(self.path)
+                if parsed.path == '/api/workbench/claim':
+                    # Solo permite reclamar el rol docente automáticamente desde loopback (PC Maestra)
+                    # o presentando el token docente por cabecera X-Parallax-Teacher-Token en LAN.
+                    provided = self.headers.get('X-Parallax-Teacher-Token')
+                    peer_ip = self.client_address[0] if self.client_address else ''
+                    is_loopback = peer_ip in ('127.0.0.1', '::1')
+                    if is_loopback or server_ref.hub.verify_teacher_token(provided):
+                        self._send_json(200, {
+                            'ok': True,
+                            'session': server_ref.hub.wb_session,
+                            'revision': server_ref.hub.wb_revision,
+                            'teacherToken': server_ref.hub.teacher_token,
+                        })
+                        return
+                    self._send_json(403, {'ok': False, 'error': 'teacher_token_required'})
+                    return
+
+                if parsed.path == '/api/workbench/commit':
+                    raw = self._read_body(MAX_WORKBENCH_PAYLOAD_BYTES)
+                    if raw is None:
+                        self._send_json(400, {'ok': False, 'error': 'invalid_body_or_too_large'})
+                        return
+                    try:
+                        payload = json.loads(raw.decode('utf-8'))
+                        if not isinstance(payload, dict):
+                            raise ValueError('expected object')
+                    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                        self._send_json(400, {'ok': False, 'error': 'invalid_json'})
+                        return
+                    token = self.headers.get('X-Parallax-Teacher-Token')
+                    code, resp = server_ref.hub.commit_workbench(payload, token)
+                    self._send_json(code, resp)
+                    return
+
                 if parsed.path == '/api/state':
                     raw = self._read_body(MAX_JSON_BODY)
                     if raw is None:
@@ -305,6 +374,8 @@ def main() -> None:
     parser.add_argument('--udp-imu', type=int, default=5005, help='Puerto UDP receptor de sensores IMU (100-200 Hz)')
     parser.add_argument('--udp-video', type=int, default=5006, help='Puerto UDP/Multicast para difusión MJPEG PXF1')
     parser.add_argument('--multicast', default=DEFAULT_MULTICAST, help='Grupo Multicast IPv4 para Modos A/B1')
+    parser.add_argument('--session', default='aula-demo-01', help='Identificador de sesión del Aula Workbench')
+    parser.add_argument('--teacher-token', default=None, help='Token opcional del docente para autorizar commits LAN')
     parser.add_argument(
         '--web-root',
         type=Path,
@@ -320,10 +391,13 @@ def main() -> None:
         udp_imu_port=args.udp_imu,
         udp_video_port=args.udp_video,
         multicast_group=args.multicast,
+        session_id=args.session,
+        teacher_token=args.teacher_token,
     )
     srv.start()
-    print(f'Parallax Estación Maestra activa en http://127.0.0.1:{srv.http_port}/holo.html?lab=network&role=master')
-    print(f'  · Lentes / Alumnos (Híbrido): http://<IP_LOCAL>:{srv.http_port}/holo.html?lab=network&role=student&ost=ips_240x240&mirror=1')
+    print(f'Parallax Estación Maestra activa en http://127.0.0.1:{srv.http_port}/holo.html?lab=network&view=workbench&role=master')
+    print(f'  · Alumnos / Lentes (Híbrido): http://<IP_LOCAL>:{srv.http_port}/holo.html?lab=network&view=workbench&role=student')
+    print(f'  · Sesión Workbench:           {srv.hub.wb_session} (token docente LAN: {srv.hub.teacher_token})')
     print(f'  · UDP IMU (MPU6050/BNO085):   puerto {srv.udp_imu_port}')
     print(f'  · UDP MJPEG (ESP32-S3):       {srv.multicast_group}:{srv.udp_video_port}')
     print('Presiona Ctrl+C para detener.')

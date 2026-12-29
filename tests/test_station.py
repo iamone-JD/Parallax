@@ -7,9 +7,12 @@ estándar (`python3 -m unittest discover -s tests -p "test_station.py"`).
 from __future__ import annotations
 
 import json
+import queue
 import socket
 import sys
+import threading
 import time
+import tracemalloc
 import unittest
 import urllib.error
 import urllib.request
@@ -26,6 +29,7 @@ from station.protocol import (
     ComplementaryImuFilter,
     MAX_B2_VIDEO_CLIENTS,
     MjpegUdpReassembler,
+    WORKBENCH_CLASSROOM_SCHEMA,
     pack_imu_binary,
     pack_mjpeg_udp_chunks,
     parse_imu_packet,
@@ -219,6 +223,388 @@ class TestParallaxMasterStation(unittest.TestCase):
         finally:
             rx_sock.close()
             srv.stop()
+
+    def _post_json(self, url: str, body: dict, headers: dict[str, str] | None = None) -> tuple[int, dict]:
+        hdrs = {'Content-Type': 'application/json'}
+        if headers:
+            hdrs.update(headers)
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(body).encode('utf-8'),
+            headers=hdrs,
+            method='POST',
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
+                return resp.status, json.loads(resp.read().decode('utf-8'))
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode('utf-8')
+            e.close()
+            return e.code, json.loads(raw) if raw else {}
+
+    def _start_sse_reader(
+        self,
+        url: str,
+        stop_ev: threading.Event,
+        out_events: list[dict],
+        headers: dict[str, str] | None = None,
+    ) -> tuple[threading.Thread, threading.Event]:
+        ready = threading.Event()
+
+        def worker() -> None:
+            req = urllib.request.Request(url, headers=headers or {})
+            try:
+                with urllib.request.urlopen(req, timeout=4.0) as resp:
+                    ready.set()
+                    while not stop_ev.is_set():
+                        raw_line = resp.readline()
+                        if not raw_line:
+                            break
+                        line = raw_line.decode('utf-8', errors='replace').strip()
+                        if line.startswith('data: '):
+                            try:
+                                out_events.append(json.loads(line[6:]))
+                            except json.JSONDecodeError:
+                                pass
+            except OSError:
+                ready.set()
+
+        t = threading.Thread(target=worker, daemon=True)
+        t.start()
+        ready.wait(timeout=2.5)
+        return t, ready
+
+    def test_workbench_classroom_sync_auth_and_recovery(self) -> None:
+        web_root = ROOT / 'CABE_2R_UNC' / 'web'
+        srv = ParallaxMasterServer(
+            web_root=web_root,
+            host='127.0.0.1',
+            http_port=0,
+            udp_imu_port=0,
+            udp_video_port=0,
+            multicast_group='',
+            session_id='aula-test-01',
+            teacher_token='docente-secreto-2026',
+        )
+        srv.start()
+        stop_ev = threading.Event()
+        s1_events: list[dict] = []
+        s2_events: list[dict] = []
+        threads: list[threading.Thread] = []
+
+        try:
+            base = f'http://127.0.0.1:{srv.http_port}'
+
+            # 1. Escritura sin token docente -> 403 y revisión sigue en 0
+            code_unauth, _ = self._post_json(f'{base}/api/workbench/commit', {
+                'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                'session': 'aula-test-01',
+                'baseRevision': 0,
+                'lab': 'network',
+                'type': 'snapshot',
+                'payload': {'snapshot': {'schema': 'parallax.workbench.network.v1', 'cables': {'c1': 'P01'}}},
+            })
+            self.assertEqual(code_unauth, 403)
+            self.assertEqual(srv.hub.wb_revision, 0)
+
+            # 2. Reclamar token desde loopback (PC Maestra)
+            code_claim, claim = self._post_json(f'{base}/api/workbench/claim', {})
+            self.assertEqual(code_claim, 200)
+            self.assertEqual(claim['teacherToken'], 'docente-secreto-2026')
+            auth = {'X-Parallax-Teacher-Token': claim['teacherToken']}
+
+            # 3. Rechazar operaciones inválidas/rechazadas o inseguras (nunca incrementan revisión)
+            for bad_body in (
+                {
+                    'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                    'session': 'aula-test-01',
+                    'baseRevision': 0,
+                    'lab': 'network',
+                    'type': 'delta',
+                    'payload': {'rejected': True, 'status': 'PORT_OCCUPIED'},
+                },
+                {
+                    'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                    'session': 'aula-test-01',
+                    'baseRevision': 0,
+                    'lab': 'network',
+                    'type': 'delta',
+                    'payload': {'focusId': '../etc/passwd', 'status': 'OK'},
+                },
+                {
+                    'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                    'session': 'aula-test-01',
+                    'baseRevision': 0,
+                    'lab': 'network',
+                    'type': 'delta',
+                    'payload': {'instruction': 'javascript:alert(1)', 'status': 'OK'},
+                },
+            ):
+                bad_code, _ = self._post_json(f'{base}/api/workbench/commit', bad_body, auth)
+                self.assertEqual(bad_code, 400)
+            self.assertEqual(srv.hub.wb_revision, 0)
+
+            # 4. Conectar 2 alumnos SSE concurrentes
+            t1, _ = self._start_sse_reader(f'{base}/api/events?role=student&id=alu-1&session=aula-test-01', stop_ev, s1_events)
+            t2, _ = self._start_sse_reader(f'{base}/api/events?role=student&id=alu-2&session=aula-test-01', stop_ev, s2_events)
+            threads.extend([t1, t2])
+            time.sleep(0.08)
+
+            # Rev 1 (snapshot inicial)
+            c1, r1 = self._post_json(f'{base}/api/workbench/commit', {
+                'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                'session': 'aula-test-01',
+                'baseRevision': 0,
+                'lab': 'network',
+                'type': 'snapshot',
+                'payload': {
+                    'snapshot': {'schema': 'parallax.workbench.network.v1', 'ports': {'sw1:eth2': 'cable-2'}},
+                    'focusId': 'sw1:eth1',
+                    'instruction': 'Banco pre-cableado',
+                    'status': 'LINK_UP',
+                },
+            }, auth)
+            self.assertEqual(c1, 200)
+            self.assertEqual(r1['revision'], 1)
+
+            # Rev 2 (delta: desconectar P02)
+            c2, r2 = self._post_json(f'{base}/api/workbench/commit', {
+                'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                'session': 'aula-test-01',
+                'baseRevision': 1,
+                'lab': 'network',
+                'type': 'delta',
+                'payload': {
+                    'delta': {'ports': {'sw1:eth2': None}},
+                    'focusId': 'sw1:eth2',
+                    'instruction': 'Reconecta el extremo libre en P02',
+                    'status': 'LINK_DOWN',
+                },
+            }, auth)
+            self.assertEqual(c2, 200)
+            self.assertEqual(r2['revision'], 2)
+
+            # BaseRevision desactualizada -> 409 Conflict (no publica ni incrementa revisión)
+            c_stale, r_stale = self._post_json(f'{base}/api/workbench/commit', {
+                'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                'session': 'aula-test-01',
+                'baseRevision': 1,
+                'lab': 'network',
+                'type': 'delta',
+                'payload': {'focusId': 'sw1:eth1', 'status': 'OK'},
+            }, auth)
+            self.assertEqual(c_stale, 409)
+            self.assertEqual(r_stale['revision'], 2)
+
+            # Rev 3 (Deshacer genera una revisión NUEVA = 3, nunca retrocede)
+            c3, r3 = self._post_json(f'{base}/api/workbench/commit', {
+                'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                'session': 'aula-test-01',
+                'baseRevision': 2,
+                'lab': 'network',
+                'type': 'delta',
+                'payload': {
+                    'delta': {'ports': {'sw1:eth2': 'cable-2'}},
+                    'focusId': 'sw1:eth2',
+                    'instruction': 'Deshacer: P02 reconectado',
+                    'status': 'UNDO',
+                },
+            }, auth)
+            self.assertEqual(c3, 200)
+            self.assertEqual(r3['revision'], 3)
+
+            # Esperar recepción en ambos clientes SSE
+            deadline = time.time() + 2.5
+            while time.time() < deadline:
+                wb1 = [e['payload']['revision'] for e in s1_events if e.get('type') == 'workbench']
+                wb2 = [e['payload']['revision'] for e in s2_events if e.get('type') == 'workbench']
+                if wb1 == [1, 2, 3] and wb2 == [1, 2, 3]:
+                    break
+                time.sleep(0.02)
+            self.assertEqual([e['payload']['revision'] for e in s1_events if e.get('type') == 'workbench'], [1, 2, 3])
+            self.assertEqual([e['payload']['revision'] for e in s2_events if e.get('type') == 'workbench'], [1, 2, 3])
+
+            # 5. Recuperación por instantánea HTTP y reproducción por Last-Event-ID / since sin duplicados
+            with urllib.request.urlopen(f'{base}/api/workbench/snapshot?session=aula-test-01', timeout=2.0) as resp:
+                snap = json.loads(resp.read().decode('utf-8'))
+                self.assertEqual(snap['revision'], 3)
+                self.assertEqual(snap['payload']['snapshot']['ports']['sw1:eth2'], 'cable-2')
+
+            # Sesión ajena -> 404
+            foreign_404 = False
+            try:
+                urllib.request.urlopen(f'{base}/api/workbench/snapshot?session=otra-sesion', timeout=2.0)
+            except urllib.error.HTTPError as e:
+                foreign_404 = e.code == 404
+                e.close()
+            self.assertTrue(foreign_404)
+
+            # Reconexión con Last-Event-ID=1 reproduce exactamente [2, 3] sin duplicar rev 1
+            replay_events: list[dict] = []
+            t_rep, _ = self._start_sse_reader(
+                f'{base}/api/events?role=student&id=alu-replay&session=aula-test-01',
+                stop_ev,
+                replay_events,
+                headers={'Last-Event-ID': '1'},
+            )
+            threads.append(t_rep)
+            deadline = time.time() + 1.5
+            while time.time() < deadline:
+                revs = [e['payload']['revision'] for e in replay_events if e.get('type') == 'workbench']
+                if revs == [2, 3]:
+                    break
+                time.sleep(0.02)
+            self.assertEqual([e['payload']['revision'] for e in replay_events if e.get('type') == 'workbench'], [2, 3])
+
+            # 6. Cliente lento (cola acotada rebalsada) se recupera con 1 instantánea autoritativa
+            slow_sub = srv.hub.register_sse('slow-client', 'student', 'front', session='aula-test-01')
+            # Llenar cola sin leer y emitir ráfaga de 30 revisiones
+            for step in range(30):
+                cur = srv.hub.wb_revision
+                code_b, _ = srv.hub.commit_workbench({
+                    'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                    'session': 'aula-test-01',
+                    'baseRevision': cur,
+                    'lab': 'network',
+                    'type': 'delta',
+                    'payload': {'focusId': 'sw1:eth1', 'instruction': f'Paso {step}', 'status': 'OK'},
+                }, 'docente-secreto-2026')
+                self.assertEqual(code_b, 200)
+            self.assertGreaterEqual(slow_sub.resync_snapshots, 1)
+            self.assertLessEqual(slow_sub.out_queue.qsize(), 24)
+            # La cola del cliente lento comienza con la instantánea de recuperación y continúa contigua hasta la revisión actual
+            queued_wb = []
+            while not slow_sub.out_queue.empty():
+                item = slow_sub.out_queue.get_nowait()
+                if item.get('type') == 'workbench':
+                    queued_wb.append(item['payload'])
+            self.assertGreaterEqual(len(queued_wb), 1)
+            self.assertEqual(queued_wb[0]['type'], 'snapshot')
+            self.assertEqual(queued_wb[-1]['revision'], srv.hub.wb_revision)
+            for idx_q in range(1, len(queued_wb)):
+                self.assertEqual(queued_wb[idx_q]['baseRevision'], queued_wb[idx_q - 1]['revision'])
+            srv.hub.unregister_sse('slow-client')
+        finally:
+            stop_ev.set()
+            srv.stop()
+            for t in threads:
+                t.join(timeout=1.5)
+
+    def test_workbench_classroom_scale_2_and_25_clients(self) -> None:
+        """Ensayo de escala exigido en Sección 6: 2 clientes y 25 clientes SSE concurrentes."""
+        web_root = ROOT / 'CABE_2R_UNC' / 'web'
+        token = 'scale-bench-token-2026'
+        metrics_report: dict[str, dict[str, float | int]] = {}
+
+        for n_clients in (2, 25):
+            tracemalloc.start()
+            srv = ParallaxMasterServer(
+                web_root=web_root,
+                host='127.0.0.1',
+                http_port=0,
+                udp_imu_port=0,
+                udp_video_port=0,
+                multicast_group='',
+                session_id=f'aula-scale-{n_clients}',
+                teacher_token=token,
+            )
+            srv.start()
+            stop_ev = threading.Event()
+            client_buckets: list[list[dict]] = [[] for _ in range(n_clients)]
+            threads: list[threading.Thread] = []
+            try:
+                base = f'http://127.0.0.1:{srv.http_port}'
+                for idx in range(n_clients):
+                    t, _ = self._start_sse_reader(
+                        f'{base}/api/events?role=student&id=stu-{idx}&session=aula-scale-{n_clients}',
+                        stop_ev,
+                        client_buckets[idx],
+                    )
+                    threads.append(t)
+
+                # Esperar registro de todos los clientes SSE
+                wait_reg = time.time() + 3.0
+                while time.time() < wait_reg and len(srv.hub.subscribers) < n_clients:
+                    time.sleep(0.02)
+                self.assertEqual(len(srv.hub.subscribers), n_clients)
+
+                auth = {'X-Parallax-Teacher-Token': token}
+                t0 = time.perf_counter()
+                msg_sizes: list[int] = []
+                total_revs = 12
+                for rev in range(total_revs):
+                    is_first = rev == 0
+                    body = {
+                        'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                        'session': f'aula-scale-{n_clients}',
+                        'baseRevision': rev,
+                        'lab': 'network' if rev < 8 else ('atom' if rev < 10 else 'arm'),
+                        'type': 'snapshot' if (is_first or rev in (8, 10)) else 'delta',
+                        'payload': (
+                            {
+                                'snapshot': {'schema': f'parallax.workbench.rev.{rev}', 'step': rev, 'ok': True},
+                                'focusId': 'sw1:eth2' if rev < 8 else ('atom.nucleus' if rev < 10 else 'robot.gripper'),
+                                'instruction': f'Paso guiado #{rev + 1}',
+                                'status': 'OK',
+                            }
+                            if (is_first or rev in (8, 10))
+                            else {
+                                'delta': {'step': rev},
+                                'focusId': 'sw1:eth2',
+                                'instruction': f'Delta #{rev + 1}',
+                                'status': 'LINK_DOWN' if rev == 3 else 'OK',
+                            }
+                        ),
+                    }
+                    code, resp = self._post_json(f'{base}/api/workbench/commit', body, auth)
+                    self.assertEqual(code, 200)
+                    msg_sizes.append(len(json.dumps(resp['envelope']).encode('utf-8')))
+
+                # Esperar entrega completa en los N clientes
+                deadline = time.time() + 5.0
+                while time.time() < deadline:
+                    done = sum(
+                        1 for b in client_buckets
+                        if len([e for e in b if e.get('type') == 'workbench']) >= total_revs
+                    )
+                    if done == n_clients:
+                        break
+                    time.sleep(0.02)
+                elapsed_s = max(0.001, time.perf_counter() - t0)
+
+                # Medir tiempo de recuperación por instantánea ante hueco simulado
+                rec_t0 = time.perf_counter()
+                with urllib.request.urlopen(f'{base}/api/workbench/snapshot?session=aula-scale-{n_clients}', timeout=2.0) as resp:
+                    rec_snap = json.loads(resp.read().decode('utf-8'))
+                recovery_ms = round((time.perf_counter() - rec_t0) * 1000.0, 2)
+                self.assertEqual(rec_snap['revision'], total_revs)
+
+                for idx, bucket in enumerate(client_buckets):
+                    revs = [e['payload']['revision'] for e in bucket if e.get('type') == 'workbench']
+                    self.assertEqual(revs, list(range(1, total_revs + 1)), f'Cliente {idx} ({n_clients}c) perdió revisiones: {revs}')
+
+                with urllib.request.urlopen(f'{base}/api/status', timeout=2.0) as resp:
+                    st = json.loads(resp.read().decode('utf-8'))
+                wb_st = st['workbench']
+                _cur_mem, peak_mem = tracemalloc.get_traced_memory()
+                metrics_report[f'{n_clients}_clients'] = {
+                    'avg_msg_bytes': round(sum(msg_sizes) / len(msg_sizes), 1),
+                    'max_msg_bytes': max(msg_sizes),
+                    'bytes_per_sec': round(wb_st['bytesBroadcast'] / elapsed_s, 1),
+                    'dropped_revisions': wb_st['droppedClientEvents'],
+                    'recovery_ms': recovery_ms,
+                    'peak_kb': round(peak_mem / 1024.0, 1),
+                }
+                self.assertEqual(wb_st['droppedClientEvents'], 0)
+                self.assertLess(max(msg_sizes), 2048)
+            finally:
+                stop_ev.set()
+                srv.stop()
+                for t in threads:
+                    t.join(timeout=1.5)
+                tracemalloc.stop()
+
+        print(f'[METRICS] Workbench Aula HTTP/SSE escala: {json.dumps(metrics_report)}')
 
 
 def main() -> None:

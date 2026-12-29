@@ -13,6 +13,7 @@ export class WorkbenchSession {
   constructor(opts = {}) {
     this.onRecoverCamera = typeof opts.onRecoverCamera === 'function' ? opts.onRecoverCamera : null;
     this.onCancelGesture = typeof opts.onCancelGesture === 'function' ? opts.onCancelGesture : null;
+    this.onConfirmedChange = typeof opts.onConfirmedChange === 'function' ? opts.onConfirmedChange : null;
     this.adapter = null;
     this.labId = null;
 
@@ -21,6 +22,11 @@ export class WorkbenchSession {
     this.isolatedPartId = null;
     this.searchQuery = '';
     this.inspectionFactors = new Map(); // partId -> number in [0, 1]
+
+    // Estado proyectado del Aula Workbench (Entrega 3 — solo informativo en el inspector)
+    this.classroomState = null;
+    this.classroomActions = null;
+    this._applyingRemote = false;
 
     // Historial atómico de estados confirmados (undo/redo con nueva rama tras deshacer)
     this.undoStack = [];
@@ -62,6 +68,57 @@ export class WorkbenchSession {
 
   notifyFeedback(level, code, message, hint = '') {
     this._setFeedback(level || 'info', code || 'INFO', message || '', hint || '');
+  }
+
+  setClassroomContext(summary, actions = null) {
+    this.classroomState = summary ? { ...summary } : null;
+    if (actions !== null) this.classroomActions = actions;
+    this.emit();
+  }
+
+  _notifyConfirmedChange(kind, code, message, extra = null) {
+    if (this._applyingRemote || !this.onConfirmedChange || !this.adapter || typeof this.adapter.snapshot !== 'function') {
+      return;
+    }
+    this.onConfirmedChange({
+      kind,
+      labId: this.labId,
+      code: code || 'OK',
+      message: message || '',
+      snapshot: this.adapter.snapshot(),
+      selectedPartId: this.selectedPartId,
+      extra,
+    });
+  }
+
+  /**
+   * Aplica una instantánea autoritativa recibida del aula sin alterar la cámara ni la
+   * presentación local del alumno y sin disparar publicación de vuelta.
+   */
+  applyRemoteSnapshot(snapshot, meta = {}) {
+    if (!this.adapter || typeof this.adapter.restore !== 'function') return false;
+    this.cancelActiveGesture('remote_sync');
+    this._applyingRemote = true;
+    let ok = true;
+    try {
+      if (snapshot) {
+        ok = Boolean(this.adapter.restore(snapshot));
+      }
+      if (ok) {
+        this._pushPresentationToAdapter();
+        const revTag = Number.isInteger(meta.revision) ? `rev. #${meta.revision}` : 'aula';
+        const instr = meta.instruction ? ` — ${meta.instruction}` : '';
+        this._setFeedback(
+          'info',
+          meta.status || 'CLASSROOM_SYNC',
+          `Aula sincronizada (${revTag})${instr}`,
+          meta.focusId ? `Foco sugerido por docente: ${meta.focusId} (tu cámara sigue siendo local).` : '',
+        );
+      }
+    } finally {
+      this._applyingRemote = false;
+    }
+    return ok;
   }
 
   attachAdapter(labId, adapter) {
@@ -223,6 +280,9 @@ export class WorkbenchSession {
       res.message || 'Cambio confirmado.',
       res.hint || '',
     );
+    if (!res.noop) {
+      this._notifyConfirmedChange('commit', res.code || 'OK', res.message || '', { command });
+    }
     return res;
   }
 
@@ -240,6 +300,7 @@ export class WorkbenchSession {
     this.redoStack.length = 0;
     this._pushPresentationToAdapter();
     this._setFeedback('ok', 'COMMITTED', feedbackMsg);
+    this._notifyConfirmedChange('external_commit', 'COMMITTED', feedbackMsg);
   }
 
   canUndo() {
@@ -265,6 +326,7 @@ export class WorkbenchSession {
     this.redoStack.push(curSnap);
     this._pushPresentationToAdapter();
     this._setFeedback('info', 'UNDO', 'Última acción deshecha. Estado confirmado restaurado.');
+    this._notifyConfirmedChange('undo', 'UNDO', 'Acción deshecha por el docente.');
     return true;
   }
 
@@ -283,6 +345,7 @@ export class WorkbenchSession {
     this.undoStack.push(curSnap);
     this._pushPresentationToAdapter();
     this._setFeedback('info', 'REDO', 'Acción rehecha.');
+    this._notifyConfirmedChange('redo', 'REDO', 'Acción rehecha por el docente.');
     return true;
   }
 
@@ -317,6 +380,7 @@ export class WorkbenchSession {
     this.selectedPartId = parts.length ? parts[0].id : null;
     this._pushPresentationToAdapter();
     this._setFeedback('info', 'EXPERIMENT_RESET', 'Experimento reiniciado a su estado base.');
+    this._notifyConfirmedChange('reset', 'EXPERIMENT_RESET', 'Experimento reiniciado a su estado base.');
     return true;
   }
 

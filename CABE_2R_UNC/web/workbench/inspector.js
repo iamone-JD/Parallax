@@ -8,6 +8,8 @@
 export function createWorkbenchInspector(container, session, opts = {}) {
   let disposed = false;
   let searchInputRef = null;
+  let instrInputRef = null;
+  let teacherInstrDraft = '';
   let treeBoxRef = null;
   let liveFbBadge = null;
   let liveFbMsg = null;
@@ -77,7 +79,14 @@ export function createWorkbenchInspector(container, session, opts = {}) {
       searchInputRef &&
       document.activeElement === searchInputRef
     );
-    const prevSelStart = hadSearchFocus ? searchInputRef.selectionStart : null;
+    const hadInstrFocus = (
+      typeof document !== 'undefined' &&
+      instrInputRef &&
+      document.activeElement === instrInputRef
+    );
+    const prevSelStart = hadSearchFocus
+      ? searchInputRef.selectionStart
+      : (hadInstrFocus ? instrInputRef.selectionStart : null);
     const prevTreeScrollTop = treeBoxRef ? treeBoxRef.scrollTop : 0;
 
     const frag = document.createDocumentFragment();
@@ -109,6 +118,100 @@ export function createWorkbenchInspector(container, session, opts = {}) {
     liveFbMsg = fbMsg;
     liveFbHint = fbHint;
     frag.appendChild(fbCard);
+
+    // 1b. Barra de Aula Workbench HTTP/SSE (solo visible cuando el rol es master o student)
+    instrInputRef = null;
+    const cls = session.classroomState;
+    const clsActs = session.classroomActions;
+    if (cls && (cls.role === 'master' || cls.role === 'student')) {
+      const clsCard = document.createElement('div');
+      clsCard.className = 'net-card';
+      const clsHead = document.createElement('div');
+      clsHead.className = 'net-card-head';
+      const clsBadge = document.createElement('span');
+      const isOk = cls.syncStatus === 'synced' && cls.connected;
+      const isWarn = cls.syncStatus === 'stale' || cls.syncStatus === 'local_practice' || !cls.connected;
+      clsBadge.className = 'net-badge ' + (isOk ? 'ok' : (isWarn ? 'err' : 'idle'));
+      if (cls.role === 'master') {
+        clsBadge.textContent = cls.hasTeacherToken ? `DOCENTE · REV #${cls.localRevision}` : 'DOCENTE · SIN TOKEN';
+      } else if (cls.syncStatus === 'local_practice') {
+        clsBadge.textContent = 'PRÁCTICA LOCAL';
+      } else if (cls.syncStatus === 'stale') {
+        clsBadge.textContent = `DESACTUALIZADA · #${cls.localRevision}`;
+      } else {
+        clsBadge.textContent = cls.connected ? `AULA SYNC · REV #${cls.localRevision}` : 'SIN CONEXIÓN';
+      }
+      const clsSub = document.createElement('span');
+      clsSub.className = 'net-step-title';
+      clsSub.textContent = `Sesión: ${cls.sessionId}`;
+      clsHead.append(clsBadge, clsSub);
+      clsCard.appendChild(clsHead);
+
+      if (cls.role === 'master') {
+        const instrInp = document.createElement('input');
+        instrInp.type = 'text';
+        instrInp.className = 'net-input wb-search';
+        instrInp.maxLength = 240;
+        instrInp.placeholder = 'Consigna breve para el aula (ej. Reconecta P02)…';
+        instrInp.value = teacherInstrDraft || cls.instruction || '';
+        instrInp.setAttribute('aria-label', 'Consigna del docente para el aula');
+        instrInp.oninput = () => { teacherInstrDraft = instrInp.value; };
+        instrInputRef = instrInp;
+        clsCard.appendChild(instrInp);
+
+        const mGrid = document.createElement('div');
+        mGrid.className = 'btn-grid';
+        mGrid.style.marginTop = '6px';
+        mGrid.style.marginBottom = '0';
+        mGrid.append(
+          mkBtn('📢 Compartir foco', () => {
+            if (clsActs && clsActs.shareFocus) {
+              clsActs.shareFocus(session.selectedPartId, teacherInstrDraft);
+            }
+          }, null, !cls.hasTeacherToken),
+          mkBtn('📸 Instantánea aula', () => {
+            if (clsActs && clsActs.publishSnapshot) {
+              clsActs.publishSnapshot(session.selectedPartId, teacherInstrDraft);
+            }
+          }, null, !cls.hasTeacherToken),
+        );
+        clsCard.appendChild(mGrid);
+      } else {
+        const clsMsg = document.createElement('div');
+        clsMsg.className = 'net-msg';
+        if (cls.syncStatus === 'local_practice') {
+          const pend = cls.pendingRemoteRevision > cls.localRevision ? ` (aula en rev. #${cls.pendingRemoteRevision})` : '';
+          clsMsg.textContent = `Práctica local separada${pend}. Tus cambios locales no se envían al aula.`;
+        } else if (cls.syncStatus === 'stale') {
+          clsMsg.textContent = `Réplica desactualizada (último estado coherente rev. #${cls.localRevision}).`;
+        } else {
+          clsMsg.textContent = cls.instruction || 'Siguiendo al docente. Tu cámara e inspección son locales.';
+        }
+        clsCard.appendChild(clsMsg);
+
+        const sGrid = document.createElement('div');
+        sGrid.className = 'btn-grid';
+        sGrid.style.marginTop = '6px';
+        sGrid.style.marginBottom = '0';
+        if (cls.focusId) {
+          sGrid.appendChild(mkBtn(`🎯 Foco: ${cls.focusId}`, () => {
+            session.selectPart(cls.focusId);
+          }));
+        }
+        if (cls.syncStatus !== 'local_practice') {
+          sGrid.appendChild(mkBtn('Práctica local', () => {
+            if (clsActs && clsActs.enterLocalPractice) clsActs.enterLocalPractice();
+          }));
+        }
+        if (cls.syncStatus === 'local_practice' || cls.syncStatus === 'stale') {
+          sGrid.appendChild(mkBtn('↻ Resincronizar', () => {
+            if (clsActs && clsActs.resyncClassroom) clsActs.resyncClassroom();
+          }));
+        }
+        if (sGrid.children.length > 0) clsCard.appendChild(sGrid);
+      }
+      frag.appendChild(clsCard);
+    }
 
     // 2. Acciones rápidas globales del banco (separando vista local de reinicio científico)
     const topActs = document.createElement('div');
@@ -279,6 +382,11 @@ export function createWorkbenchInspector(container, session, opts = {}) {
       searchInputRef.focus();
       if (prevSelStart !== null && searchInputRef.setSelectionRange) {
         searchInputRef.setSelectionRange(prevSelStart, prevSelStart);
+      }
+    } else if (hadInstrFocus && instrInputRef && instrInputRef.focus) {
+      instrInputRef.focus();
+      if (prevSelStart !== null && instrInputRef.setSelectionRange) {
+        instrInputRef.setSelectionRange(prevSelStart, prevSelStart);
       }
     }
   }
