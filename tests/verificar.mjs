@@ -1732,3 +1732,147 @@ console.log('[PASS] 31. Entrega 2 Atomic Lab Workbench validada (explorar sin al
   }
 }
 console.log('[PASS] 32. Entrega 2 Robotics Lab Workbench validada (3 ciclos sin deriva, gripper_empty, bloqueo crítico y Pick & Place)');
+
+// 33. Estabilizador y validador anatómico de palma (shared/handTracking.js + integración holo.html)
+{
+  const htMod = await import('../CABE_2R_UNC/web/shared/handTracking.js');
+
+  // Helper: construye una mano anatómicamente realista centrada en (cx, cy) con tamaño de palma `s`
+  function makeHand(cx = 0.5, cy = 0.6, s = 0.16, { pinch = false, peace = false, aspect = 4 / 3 } = {}) {
+    const sx = s / aspect;
+    const sy = s;
+    const lm = Array.from({ length: 21 }, () => ({ x: cx, y: cy, z: 0 }));
+    // Muñeca y base de los 4 dedos (palma)
+    lm[0] = { x: cx, y: cy + sy * 0.65, z: 0 };
+    lm[1] = { x: cx - sx * 0.32, y: cy + sy * 0.38, z: 0 };
+    lm[2] = { x: cx - sx * 0.52, y: cy + sy * 0.12, z: 0 };
+    lm[3] = { x: cx - sx * 0.62, y: cy - sy * 0.10, z: 0 };
+    lm[4] = { x: cx - sx * 0.66, y: cy - sy * 0.32, z: 0 };
+
+    lm[5] = { x: cx - sx * 0.36, y: cy - sy * 0.25, z: 0 };
+    lm[6] = { x: cx - sx * 0.38, y: cy - sy * 0.62, z: 0 };
+    lm[7] = { x: cx - sx * 0.39, y: cy - sy * 0.90, z: 0 };
+    lm[8] = { x: cx - sx * 0.40, y: cy - sy * 1.12, z: 0 };
+
+    lm[9] = { x: cx - sx * 0.08, y: cy - sy * 0.35, z: 0 };
+    lm[10] = { x: cx - sx * 0.08, y: cy - sy * 0.74, z: 0 };
+    lm[11] = { x: cx - sx * 0.08, y: cy - sy * 1.04, z: 0 };
+    lm[12] = { x: cx - sx * 0.08, y: cy - sy * 1.26, z: 0 };
+
+    lm[13] = { x: cx + sx * 0.18, y: cy - sy * 0.28, z: 0 };
+    lm[14] = { x: cx + sx * 0.20, y: cy - sy * 0.62, z: 0 };
+    lm[15] = { x: cx + sx * 0.21, y: cy - sy * 0.90, z: 0 };
+    lm[16] = { x: cx + sx * 0.22, y: cy - sy * 1.10, z: 0 };
+
+    lm[17] = { x: cx + sx * 0.42, y: cy - sy * 0.15, z: 0 };
+    lm[18] = { x: cx + sx * 0.46, y: cy - sy * 0.42, z: 0 };
+    lm[19] = { x: cx + sx * 0.48, y: cy - sy * 0.64, z: 0 };
+    lm[20] = { x: cx + sx * 0.50, y: cy - sy * 0.82, z: 0 };
+
+    if (pinch) {
+      // Acercar pulgar #4 e índice #8 a ~0.16 * palmScale
+      lm[4] = { x: cx - sx * 0.44, y: cy - sy * 0.48, z: 0 };
+      lm[8] = { x: cx - sx * 0.34, y: cy - sy * 0.52, z: 0 };
+      lm[7] = { x: cx - sx * 0.36, y: cy - sy * 0.42, z: 0 };
+    }
+    if (peace) {
+      // Índice y medio arriba y separados; anular y meñique plegados
+      lm[8] = { x: cx - sx * 0.46, y: cy - sy * 1.18, z: 0 };
+      lm[12] = { x: cx + sx * 0.04, y: cy - sy * 1.24, z: 0 };
+      lm[16] = { x: cx + sx * 0.20, y: cy - sy * 0.24, z: 0 };
+      lm[20] = { x: cx + sx * 0.44, y: cy - sy * 0.12, z: 0 };
+    }
+    return lm;
+  }
+
+  // 1. Validación anatómica: acepta manos reales cerca y lejos; rechaza anomalías
+  const validClose = htMod.validateHandLandmarks(makeHand(0.5, 0.6, 0.26), { aspect: 16 / 9, handednessScore: 0.93 });
+  const validFar = htMod.validateHandLandmarks(makeHand(0.5, 0.6, 0.09), { aspect: 4 / 3, handednessScore: 0.88 });
+  if (!validClose.valid || !validFar.valid) {
+    throw new Error(`Manos válidas rechazadas: ${JSON.stringify({ validClose, validFar })}`);
+  }
+
+  // Micro-mano fantasma en fondo
+  const tiny = htMod.validateHandLandmarks(makeHand(0.2, 0.2, 0.025), { aspect: 4 / 3, handednessScore: 0.9 });
+  if (tiny.valid || tiny.reason !== 'BAD_PALM_SCALE') throw new Error(`Micro-mano fantasma debía ser rechazada: ${JSON.stringify(tiny)}`);
+
+  // Baja confianza de lateralidad (falso positivo sobre rostro/objeto)
+  const lowConf = htMod.validateHandLandmarks(makeHand(0.5, 0.6, 0.16), { aspect: 4 / 3, handednessScore: 0.42 });
+  if (lowConf.valid || lowConf.reason !== 'LOW_CONFIDENCE') throw new Error(`Baja confianza debía ser rechazada: ${JSON.stringify(lowConf)}`);
+
+  // "Dedo araña" disparado hacia una esquina (punto extraño)
+  const spider = makeHand(0.5, 0.6, 0.16);
+  spider[20] = { x: 0.99, y: 0.02, z: 0 };
+  const spiderCheck = htMod.validateHandLandmarks(spider, { aspect: 4 / 3, handednessScore: 0.95 });
+  if (spiderCheck.valid) throw new Error('Glitch de dedo estirado hacia esquina debía ser rechazado');
+
+  // Colapso lineal 1D (p. ej. borde de monitor o cable): área del triángulo de palma = 0
+  const flatLine = Array.from({ length: 21 }, (_, i) => ({ x: 0.5, y: 0.3 + i * 0.015, z: 0 }));
+  const lineCheck = htMod.validateHandLandmarks(flatLine, { aspect: 4 / 3, handednessScore: 0.9 });
+  if (lineCheck.valid || lineCheck.reason !== 'COLLAPSED_PALM') throw new Error(`Línea colapsada debía ser rechazada: ${JSON.stringify(lineCheck)}`);
+
+  // Coordenada NaN
+  const nanHand = makeHand(0.5, 0.6, 0.16);
+  nanHand[8] = { x: Number.NaN, y: 0.4, z: 0 };
+  if (htMod.validateHandLandmarks(nanHand).valid) throw new Error('NaN debía ser rechazado');
+
+  // 2. Confirmación multi-cuadro: 1 cuadro aislado no dispara tracking; 2 seguidos sí
+  const stab = new htMod.HandTrackingStabilizer();
+  const hOpen = makeHand(0.5, 0.6, 0.16);
+  const f1 = stab.process({ landmarks: [hOpen], handednesses: [[{ score: 0.91 }]] }, 100, 4 / 3);
+  if (f1.valid || f1.state !== 'acquiring') throw new Error(`Cuadro 1 debía estar en acquiring: ${JSON.stringify(f1)}`);
+  const f2 = stab.process({ landmarks: [hOpen], handednesses: [[{ score: 0.92 }]] }, 133, 4 / 3);
+  if (!f2.valid || f2.state !== 'tracking' || f2.pinching) throw new Error(`Cuadro 2 debía activar tracking: ${JSON.stringify(f2)}`);
+
+  // 3. Pellizco invariante a distancia (lejos s=0.09 y cerca s=0.26) con confirmación e histéresis
+  for (const sVal of [0.09, 0.26]) {
+    const stScale = new htMod.HandTrackingStabilizer();
+    const openH = makeHand(0.5, 0.6, sVal, { pinch: false, aspect: 16 / 9 });
+    const pinchH = makeHand(0.5, 0.6, sVal, { pinch: true, aspect: 16 / 9 });
+    stScale.process({ landmarks: [openH], handednesses: [[{ score: 0.9 }]] }, 0, 16 / 9);
+    const rOpen = stScale.process({ landmarks: [openH], handednesses: [[{ score: 0.9 }]] }, 33, 16 / 9);
+    if (!rOpen.valid || rOpen.pinching) throw new Error(`Mano abierta a escala ${sVal} no debe pellizcar`);
+    stScale.process({ landmarks: [pinchH], handednesses: [[{ score: 0.9 }]] }, 66, 16 / 9);
+    const rPinch = stScale.process({ landmarks: [pinchH], handednesses: [[{ score: 0.9 }]] }, 99, 16 / 9);
+    if (!rPinch.valid || !rPinch.pinching) throw new Error(`Mano pellizcando a escala ${sVal} debe activar pinch`);
+    const rRel = stScale.process({ landmarks: [openH], handednesses: [[{ score: 0.9 }]] }, 132, 16 / 9);
+    if (rRel.pinching) throw new Error(`Al abrir mano a escala ${sVal} debe soltar pinch`);
+  }
+
+  // 4. Reducción de temblor (One-Euro) en reposo > 55% y recorte de pico / ventana de gracia
+  const stJit = new htMod.HandTrackingStabilizer();
+  let rawSpread = 0;
+  let filtSpread = 0;
+  let tMs = 0;
+  for (let i = 0; i < 24; i++) {
+    tMs += 33;
+    const noise = (i % 2 === 0 ? 1 : -1) * 0.012;
+    const noisy = makeHand(0.5 + noise, 0.6 - noise, 0.16);
+    const out = stJit.process({ landmarks: [noisy], handednesses: [[{ score: 0.95 }]] }, tMs, 4 / 3);
+    if (i >= 6 && out.valid) {
+      rawSpread += Math.abs(noise);
+      filtSpread += Math.abs(out.palmCenter.x - 0.5);
+    }
+  }
+  if (filtSpread >= rawSpread * 0.45) {
+    throw new Error(`One-Euro debería reducir el temblor >55% (raw=${rawSpread.toFixed(4)}, filt=${filtSpread.toFixed(4)})`);
+  }
+
+  // Pérdida breve (50 ms <= graceMs) sostiene tracking; pérdida larga (> 130 ms) suelta limpio
+  const graceOut = stJit.process({ landmarks: [] }, tMs + 50, 4 / 3);
+  if (graceOut.state !== 'grace' || !graceOut.valid) throw new Error('Pérdida de 50 ms debe sostener ventana de gracia');
+  const lostOut = stJit.process({ landmarks: [] }, tMs + 220, 4 / 3);
+  if (lostOut.state !== 'lost' || lostOut.valid) throw new Error('Pérdida >130 ms debe transicionar a lost');
+
+  // 5. Gesto ✌️ invariante a escala y verificación de integración en holo.html
+  if (!htMod.detectPeaceGesture(makeHand(0.5, 0.6, 0.10, { peace: true }), 4 / 3)) {
+    throw new Error('detectPeaceGesture debe detectar ✌️ incluso con mano alejada');
+  }
+  if (htMod.detectPeaceGesture(makeHand(0.5, 0.6, 0.22, { peace: false }), 4 / 3)) {
+    throw new Error('detectPeaceGesture dio falso positivo con mano abierta');
+  }
+  for (const tok of ['HandTrackingStabilizer', 'HAND_TRACKING_DEFAULTS', 'minHandDetectionConfidence', 'camOverlay.width !== camVideo.videoWidth']) {
+    if (!holoHtml.includes(tok)) throw new Error(`Falta integración handTracking (${tok}) en holo.html`);
+  }
+}
+console.log('[PASS] 33. Estabilizador y validador anatómico de palma validados (0 puntos extraños, One-Euro, pellizco invariante a escala y gracia)');

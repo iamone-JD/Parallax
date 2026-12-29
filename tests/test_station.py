@@ -20,7 +20,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from hardware.ost_glasses.pi_zero_client.client_pi import build_hybrid_url
-from station.hand_bridge import detect_pinch_from_landmarks
+from station.hand_bridge import detect_pinch_from_landmarks, validate_palm_landmarks
 from station.protocol import (
     ClassroomHub,
     ComplementaryImuFilter,
@@ -103,6 +103,19 @@ class TestParallaxMasterStation(unittest.TestCase):
         lm[8] = (0.42, 0.41)
         g = detect_pinch_from_landmarks(lm)
         self.assertTrue(g['pinching'])
+        self.assertFalse(validate_palm_landmarks(lm))
+
+        # Mano anatómicamente válida a escala real
+        valid_lm = [(0.5, 0.5)] * 21
+        valid_lm[0] = (0.50, 0.72)
+        valid_lm[5] = (0.44, 0.54)
+        valid_lm[9] = (0.50, 0.52)
+        valid_lm[13] = (0.54, 0.54)
+        valid_lm[17] = (0.58, 0.58)
+        valid_lm[4] = (0.45, 0.48)
+        valid_lm[8] = (0.46, 0.49)
+        self.assertTrue(validate_palm_landmarks(valid_lm))
+        self.assertTrue(detect_pinch_from_landmarks(valid_lm)['pinching'])
         url = build_hybrid_url('192.168.1.10', 8080, 'network', 'left', 'ips_240x240')
         self.assertIn('role=student', url)
         self.assertIn('zone=left', url)

@@ -33,7 +33,7 @@ flowchart TB
 
     subgraph DEVOPS["Build, Pruebas y Despliegue"]
         PY["Python 3 (generar.py · empaquetar.py · construir.py)\nglTF 2.0 (.glb) + Respaldo_3D.html + ZIP"]
-        TEST["Node.js 22+ + Python 3\n32 pruebas automatizadas (verificar.mjs + test_station.py)"]
+        TEST["Node.js 22+ + Python 3\n33 pruebas automatizadas (verificar.mjs + test_station.py)"]
         CI["GitHub Actions (mínimo privilegio)\nGitHub Pages HTTPS + _headers OWASP"]
     end
 
@@ -63,7 +63,7 @@ flowchart TB
 |---|---|---|
 | **WebXR Device API** | `immersive-ar`, `local-floor`, `hit-test`, `hand-tracking` (`XRHand`), `dom-overlay` | Anclaje espacial sobre mesa y manipulación directa por pellizco (*pinch-to-grab*) en visores MR/RA y Android compatible. |
 | **AR Quick Look (iOS) / Scene Viewer (Android)** | Integrado vía `@google/model-viewer` + `.glb` dinámicos | Visualización RA móvil en iPhone/iPad (Safari) y Android sin instalar apps. |
-| **MediaPipe Tasks Vision** | `0.10.14` (WASM + `hand_landmarker.task`, carga diferida bajo demanda) | Seguimiento local de 21 puntos de la mano vía webcam para pellizco y gesto ✌️ en `holo.html` y benchmark en `diagnostic.html` (descartado en perfil `LITE` CPU por 6.3 FPS en iPhone 8 Plus). |
+| **MediaPipe Tasks Vision** | `0.10.14` (WASM + `hand_landmarker.task`, carga diferida bajo demanda) | Seguimiento local de 21 puntos de la mano vía webcam para pellizco y gesto ✌️ en `holo.html` (estabilizado por `web/shared/handTracking.js`: validación anatómica + área 2D de palma, filtro One-Euro y pellizco invariante a escala) y benchmark en `diagnostic.html` (descartado en perfil `LITE` CPU por 6.3 FPS en iPhone 8 Plus). |
 | **Visión por Computadora propia (JS puro)** | Sin OpenCV en navegador (`web/mediated/`) | Calibración plana proyectiva por **homografía DLT** de 4 esquinas con validación de 5 puntos (`homography.js`) y **segmentación HSV** con manejo seguro de oclusión (`hsv.js`) sobre el cuadro original. |
 | **Realidad Disminuida (Focus DR)** | Canvas 2D / WebGL 2 (`web/mediated.html`, `web/diagnostic.html`) | Atenuación visual del entorno distractor aplicada *después* del análisis de visión para no degradar el tracking. |
 | **Sensores de dispositivo** | `DeviceOrientationEvent`, `DeviceMotionEvent` (`requestPermission()` en iOS) | Diagnóstico de sensores inerciales en Safari iOS (`web/diagnostic.html`). |
@@ -112,9 +112,9 @@ flowchart TB
 | Capa | Herramienta / Runtime | Qué hace |
 |---|---|---|
 | **Generación 3D offline** | **Python 3** stdlib (`CABE_2R_UNC/generar.py`) | Genera binarios **glTF 2.0 (`.glb`)** (`A.glb`, `B.glb`, `C.glb`, `AB.glb`) con validación de cabeceras, alineación, normales y dimensiones. |
-| **Empaquetado offline** | **Python 3** stdlib (`empaquetar.py`, `construir.py`) | Inyecta `view.js` y los 4 `.glb` en base64 para producir `Respaldo_3D.html` (100% autónomo) y construye `CABE_2R_UNC.zip` (48 archivos, con filtro anti-symlink y exclusión de secretos). |
-| **Suite de pruebas** | **Node.js 22+** (`tests/verificar.mjs`) + **Python 3.12+** (`tests/test_station.py` `unittest`) | **32 pruebas automatizadas**: sintaxis JS y módulo `holo.html`, FK/IK, Jacobiano/colisiones/Pick&Place, GLB dinámico, CSV + CWE-1236, QR ISO 18004, DLT/HSV, seguridad XSS/CSP/OWASP, perfiles PBR, simulador L1–L3, modelo atómico + ondas `1s..3d`, **0 fugas GPU (`geo=0, mat=0, tex=0`) en los 3 laboratorios + Workbench**, óptica OST, loopback HTTP+UDP (`unittest discover`) y Entregas 1–2 de Parallax Workbench. |
-| **CI / CD y Hosting** | **GitHub Actions** (`.github/workflows/ci-pages.yml`) + **GitHub Pages** | Ejecuta build + 32 pruebas en `main`, `dev` y `feat/**` con privilegios mínimos (`permissions: {}`, `persist-credentials: false`) y despliega `CABE_2R_UNC/web/` en HTTPS (`https://iamone-jd.github.io/Parallax/`). Incluye `web/_headers` listo para Cloudflare Pages. |
+| **Empaquetado offline** | **Python 3** stdlib (`empaquetar.py`, `construir.py`) | Inyecta `view.js` y los 4 `.glb` en base64 para producir `Respaldo_3D.html` (100% autónomo) y construye `CABE_2R_UNC.zip` (49 archivos, con filtro anti-symlink y exclusión de secretos). |
+| **Suite de pruebas** | **Node.js 22+** (`tests/verificar.mjs`) + **Python 3.12+** (`tests/test_station.py` `unittest`) | **33 pruebas automatizadas**: sintaxis JS y módulo `holo.html`, FK/IK, Jacobiano/colisiones/Pick&Place, GLB dinámico, CSV + CWE-1236, QR ISO 18004, DLT/HSV, seguridad XSS/CSP/OWASP, perfiles PBR, simulador L1–L3, modelo atómico + ondas `1s..3d`, **0 fugas GPU (`geo=0, mat=0, tex=0`) en los 3 laboratorios + Workbench**, óptica OST, loopback HTTP+UDP (`unittest discover`), Entregas 1–2 de Parallax Workbench y validador/estabilizador anatómico de palma (`handTracking.js`). |
+| **CI / CD y Hosting** | **GitHub Actions** (`.github/workflows/ci-pages.yml`) + **GitHub Pages** | Ejecuta build + 33 pruebas en `main`, `dev` y `feat/**` con privilegios mínimos (`permissions: {}`, `persist-credentials: false`) y despliega `CABE_2R_UNC/web/` en HTTPS (`https://iamone-jd.github.io/Parallax/`). Incluye `web/_headers` listo para Cloudflare Pages. |
 
 ---
 
