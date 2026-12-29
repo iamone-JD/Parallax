@@ -2606,6 +2606,14 @@
     const initialTokenParam = urlParams.get('token');
     if (initialTokenParam && inpWbToken) {
       inpWbToken.value = initialTokenParam.slice(0, 64);
+      // Limpiar el token de la barra de direcciones para evitar exposición en historial o proyector
+      if (typeof window !== 'undefined' && window.history && typeof window.history.replaceState === 'function') {
+        try {
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('token');
+          window.history.replaceState(null, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+        } catch {}
+      }
     }
     let mjpegStreaming = false;
     let mjpegInFlight = false;
@@ -2628,7 +2636,7 @@
             workbenchEnabled = true;
             syncWorkbenchUiForActiveLab();
           }
-          workbenchSession.applyRemoteSnapshot(applied.snapshot, {
+          workbenchSession.applyRemoteSnapshot(applied.hasStateChange ? applied.snapshot : null, {
             revision: applied.revision,
             focusId: applied.focusId,
             instruction: applied.instruction,
@@ -2639,6 +2647,8 @@
       onRequestSnapshot(sid) {
         classroomClient.fetchWorkbenchSnapshot(sid).then((snapEnv) => {
           if (snapEnv) wbClassroom.receiveEnvelope(snapEnv);
+        }).finally(() => {
+          wbClassroom.completeSnapshotRequest();
         });
       },
       onStatusChange(summary) {
@@ -2809,6 +2819,10 @@
       onWorkbench(env) {
         if (!env || classroomRole !== 'student') return;
         wbClassroom.receiveEnvelope(env);
+      },
+      onWorkbenchAck(ack) {
+        if (!ack || classroomRole !== 'student') return;
+        wbClassroom.receiveAck(ack);
       },
       onState(st) {
         if (!st || classroomRole !== 'student') return;

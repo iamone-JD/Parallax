@@ -32,8 +32,11 @@ if _ROOT not in sys.path:
 from station.protocol import (
     ClassroomHub,
     MAX_WORKBENCH_PAYLOAD_BYTES,
+    _validate_json_tree,
+    is_valid_session_id,
     pack_mjpeg_udp_chunks,
     parse_imu_packet,
+    reject_json_non_finite,
 )
 
 MAX_JSON_BODY = 64 * 1024
@@ -161,12 +164,43 @@ class ParallaxMasterServer:
                 super().setup()
                 try:
                     self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    # Protección anti-Slowloris en peticiones HTTP normales (en SSE se controla por cola)
+                    self.connection.settimeout(5.0)
                 except OSError:
                     pass
 
             def log_message(self, fmt: str, *args: Any) -> None:
                 # Silenciar spam de cada POST/frame; errores críticos siguen visibles
                 return
+
+            def _extract_host_name(self, raw_host: str | None) -> str:
+                if not raw_host:
+                    return ''
+                h = raw_host.strip().lower()
+                if h.startswith('['):
+                    end = h.find(']')
+                    return h[:end + 1] if end != -1 else h
+                return h.split(':', 1)[0]
+
+            def _check_same_origin(self) -> bool:
+                """Bloquea CSRF cross-site y ataques cross-origin en mutaciones POST."""
+                sec_site = (self.headers.get('Sec-Fetch-Site') or '').strip().lower()
+                if sec_site and sec_site not in ('same-origin', 'none'):
+                    return False
+                origin = (self.headers.get('Origin') or '').strip()
+                if origin:
+                    if origin == 'null':
+                        return False
+                    orig_host = self._extract_host_name(urlparse(origin).netloc)
+                    req_host = self._extract_host_name(self.headers.get('Host'))
+                    if not orig_host or not req_host or orig_host != req_host:
+                        return False
+                return True
+
+            def _is_loopback_host_header(self) -> bool:
+                """Bloquea DNS Rebinding en claim automático por loopback."""
+                req_host = self._extract_host_name(self.headers.get('Host'))
+                return req_host in ('127.0.0.1', 'localhost', '[::1]', '::1')
 
             def _send_json(self, code: int, obj: dict[str, Any]) -> None:
                 body = json.dumps(obj, ensure_ascii=False).encode('utf-8')
@@ -175,6 +209,9 @@ class ParallaxMasterServer:
                 self.send_header('Content-Length', str(len(body)))
                 self.send_header('Cache-Control', 'no-store')
                 self.send_header('X-Content-Type-Options', 'nosniff')
+                self.send_header('X-Frame-Options', 'DENY')
+                self.send_header('Referrer-Policy', 'no-referrer')
+                self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -186,6 +223,15 @@ class ParallaxMasterServer:
                 if length <= 0 or length > max_bytes:
                     return None
                 return self.rfile.read(length)
+
+            def _parse_strict_json(self, raw: bytes) -> dict[str, Any] | None:
+                try:
+                    payload = json.loads(raw.decode('utf-8'), parse_constant=reject_json_non_finite)
+                    if not isinstance(payload, dict):
+                        return None
+                    return payload
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                    return None
 
             def do_GET(self) -> None:
                 parsed = urlparse(self.path)
@@ -202,6 +248,9 @@ class ParallaxMasterServer:
                 if parsed.path == '/api/workbench/snapshot':
                     qs = parse_qs(parsed.query)
                     req_session = (qs.get('session') or [None])[0]
+                    if req_session is not None and not is_valid_session_id(req_session):
+                        self._send_json(400, {'ok': False, 'error': 'invalid_session'})
+                        return
                     snap = server_ref.hub.get_workbench_snapshot(req_session)
                     if snap is None:
                         self._send_json(404, {'ok': False, 'error': 'session_not_found'})
@@ -215,15 +264,27 @@ class ParallaxMasterServer:
                     zone = (qs.get('zone') or ['front'])[0]
                     cid = (qs.get('id') or [f'sse-{int(time.time() * 1000)}'])[0]
                     req_session = (qs.get('session') or [None])[0]
-                    since_raw = (qs.get('since') or [self.headers.get('Last-Event-ID')])[0]
-                    since_rev: int | None = None
-                    if since_raw is not None:
+                    if req_session is not None and not is_valid_session_id(req_session):
+                        self._send_json(400, {'ok': False, 'error': 'invalid_session'})
+                        return
+
+                    # Priorizar Last-Event-ID (reconexión estándar EventSource) sobre query `since`
+                    def _parse_rev(v: str | None) -> int | None:
+                        if v is None:
+                            return None
                         try:
-                            val = int(str(since_raw).strip())
-                            if val >= 0:
-                                since_rev = val
+                            n = int(str(v).strip())
+                            return n if n >= 0 else None
                         except ValueError:
-                            since_rev = None
+                            return None
+
+                    hdr_since = _parse_rev(self.headers.get('Last-Event-ID'))
+                    qs_since = _parse_rev((qs.get('since') or [None])[0])
+                    if hdr_since is not None and qs_since is not None:
+                        since_rev: int | None = max(hdr_since, qs_since)
+                    else:
+                        since_rev = hdr_since if hdr_since is not None else qs_since
+
                     sub = server_ref.hub.register_sse(
                         cid,
                         role,
@@ -231,17 +292,29 @@ class ParallaxMasterServer:
                         session=req_session,
                         since_revision=since_rev,
                     )
+                    if sub is None:
+                        self._send_json(503, {'ok': False, 'error': 'classroom_full'})
+                        return
 
+                    try:
+                        self.connection.settimeout(None)
+                    except OSError:
+                        pass
+
+                    self.close_connection = True
                     self.send_response(200)
                     self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
                     self.send_header('Cache-Control', 'no-cache')
-                    self.send_header('Connection', 'keep-alive')
+                    self.send_header('Connection', 'close')
                     self.send_header('X-Content-Type-Options', 'nosniff')
+                    self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
                     self.end_headers()
                     try:
-                        while not server_ref._stop_event.is_set():
+                        while not server_ref._stop_event.is_set() and not sub.closed:
                             try:
                                 msg = sub.out_queue.get(timeout=0.5)
+                                if msg.get('type') == '_close':
+                                    break
                                 id_prefix = f"id: {msg['id']}\n" if 'id' in msg else ''
                                 line = f"{id_prefix}data: {json.dumps(msg, ensure_ascii=False)}\n\n".encode('utf-8')
                                 self.wfile.write(line)
@@ -252,19 +325,26 @@ class ParallaxMasterServer:
                     except (BrokenPipeError, ConnectionResetError, OSError):
                         pass
                     finally:
-                        server_ref.hub.unregister_sse(sub.client_id)
+                        server_ref.hub.unregister_sse(sub)
                     return
 
                 self._serve_static(parsed.path)
 
             def do_POST(self) -> None:
                 parsed = urlparse(self.path)
+                if not self._check_same_origin():
+                    self._send_json(403, {'ok': False, 'error': 'cross_origin_blocked'})
+                    return
+
                 if parsed.path == '/api/workbench/claim':
-                    # Solo permite reclamar el rol docente automáticamente desde loopback (PC Maestra)
-                    # o presentando el token docente por cabecera X-Parallax-Teacher-Token en LAN.
+                    # Protege contra CSRF simple y DNS rebinding: exige cabecera X-Parallax-Client
+                    # y, para claim automático sin token, origen físico loopback + Host loopback.
+                    if (self.headers.get('X-Parallax-Client') or '').strip() != 'workbench':
+                        self._send_json(403, {'ok': False, 'error': 'missing_client_header'})
+                        return
                     provided = self.headers.get('X-Parallax-Teacher-Token')
                     peer_ip = self.client_address[0] if self.client_address else ''
-                    is_loopback = peer_ip in ('127.0.0.1', '::1')
+                    is_loopback = peer_ip in ('127.0.0.1', '::1') and self._is_loopback_host_header()
                     if is_loopback or server_ref.hub.verify_teacher_token(provided):
                         self._send_json(200, {
                             'ok': True,
@@ -277,15 +357,16 @@ class ParallaxMasterServer:
                     return
 
                 if parsed.path == '/api/workbench/commit':
+                    ctype = (self.headers.get('Content-Type') or '').lower()
+                    if 'application/json' not in ctype:
+                        self._send_json(415, {'ok': False, 'error': 'json_content_type_required'})
+                        return
                     raw = self._read_body(MAX_WORKBENCH_PAYLOAD_BYTES)
                     if raw is None:
                         self._send_json(400, {'ok': False, 'error': 'invalid_body_or_too_large'})
                         return
-                    try:
-                        payload = json.loads(raw.decode('utf-8'))
-                        if not isinstance(payload, dict):
-                            raise ValueError('expected object')
-                    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                    payload = self._parse_strict_json(raw)
+                    if payload is None:
                         self._send_json(400, {'ok': False, 'error': 'invalid_json'})
                         return
                     token = self.headers.get('X-Parallax-Teacher-Token')
@@ -294,15 +375,16 @@ class ParallaxMasterServer:
                     return
 
                 if parsed.path == '/api/state':
+                    ctype = (self.headers.get('Content-Type') or '').lower()
+                    if 'application/json' not in ctype:
+                        self._send_json(415, {'ok': False, 'error': 'json_content_type_required'})
+                        return
                     raw = self._read_body(MAX_JSON_BODY)
                     if raw is None:
                         self._send_json(400, {'ok': False, 'error': 'invalid_body'})
                         return
-                    try:
-                        payload = json.loads(raw.decode('utf-8'))
-                        if not isinstance(payload, dict):
-                            raise ValueError('expected object')
-                    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                    payload = self._parse_strict_json(raw)
+                    if payload is None or not _validate_json_tree(payload):
                         self._send_json(400, {'ok': False, 'error': 'invalid_json'})
                         return
                     merged = server_ref.hub.update_state(payload)
@@ -360,7 +442,9 @@ class ParallaxMasterServer:
                 self.send_header('Content-Type', ctype)
                 self.send_header('Content-Length', str(len(data)))
                 self.send_header('X-Content-Type-Options', 'nosniff')
+                self.send_header('X-Frame-Options', 'DENY')
                 self.send_header('Referrer-Policy', 'no-referrer')
+                self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
                 self.end_headers()
                 self.wfile.write(data)
 

@@ -23,10 +23,12 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const SESSION_RE = /^[A-Za-z0-9_-]{1,48}$/;
 const ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 const STATUS_RE = /^[A-Za-z0-9_-]{1,48}$/;
+const CTRL_CHARS_RE = /[\x00-\x1f\x7f]/;
 const SCHEME_PREFIX_RE = /^([A-Za-z][A-Za-z0-9+.-]{1,15}):/;
 const BLOCKED_SCHEMES = new Set(['data', 'vbscript', 'file', 'http', 'javas' + 'cript']);
 const MAX_TREE_DEPTH = 10;
 const MAX_PAYLOAD_BYTES = 32 * 1024;
+const RESYNC_COALESCE_MS = 2500;
 
 function hasUnsafeUriScheme(str) {
   const m = SCHEME_PREFIX_RE.exec(str.trim());
@@ -43,7 +45,7 @@ function validateJsonTree(val, depth = 0) {
   if (val === null || val === undefined || typeof val === 'boolean') return true;
   if (typeof val === 'number') return Number.isFinite(val);
   if (typeof val === 'string') {
-    if (val.length > 512) return false;
+    if (val.length > 512 || CTRL_CHARS_RE.test(val)) return false;
     if (hasUnsafeUriScheme(val)) return false;
     return true;
   }
@@ -58,7 +60,7 @@ function validateJsonTree(val, depth = 0) {
     const keys = Object.keys(val);
     if (keys.length > 128) return false;
     for (const k of keys) {
-      if (!k || k.length > 96 || FORBIDDEN_KEYS.has(k)) return false;
+      if (!k || k.length > 96 || FORBIDDEN_KEYS.has(k) || CTRL_CHARS_RE.test(k)) return false;
       if (!validateJsonTree(val[k], depth + 1)) return false;
     }
     return true;
@@ -191,7 +193,7 @@ export function validateClassroomEnvelope(msg) {
     }
   }
   if (p.instruction !== undefined && p.instruction !== null) {
-    if (typeof p.instruction !== 'string' || p.instruction.length > 240 || hasUnsafeUriScheme(p.instruction)) {
+    if (typeof p.instruction !== 'string' || p.instruction.length > 240 || CTRL_CHARS_RE.test(p.instruction) || hasUnsafeUriScheme(p.instruction)) {
       return { ok: false, reason: 'BAD_INSTRUCTION' };
     }
   }
@@ -199,6 +201,9 @@ export function validateClassroomEnvelope(msg) {
     if (typeof p.status !== 'string' || !STATUS_RE.test(p.status)) {
       return { ok: false, reason: 'BAD_STATUS' };
     }
+  }
+  if (msg.type === 'snapshot' && msg.revision > 0 && !isPlainObject(p.snapshot)) {
+    return { ok: false, reason: 'BAD_SNAPSHOT' };
   }
   if (!validateJsonTree(p)) return { ok: false, reason: 'UNSAFE_PAYLOAD_TREE' };
 
@@ -237,6 +242,8 @@ export class WorkbenchClassroomSync {
     this.lastInstruction = '';
     this.lastStatusCode = 'READY';
     this.applyingRemote = false;
+    this._resyncInFlight = false;
+    this._resyncStartedMs = 0;
     this.metrics = {
       snapshotsApplied: 0,
       deltasApplied: 0,
@@ -316,6 +323,24 @@ export class WorkbenchClassroomSync {
     return true;
   }
 
+  _triggerSnapshotRequest(reason) {
+    const now = Date.now();
+    if (this._resyncInFlight && (now - this._resyncStartedMs) < RESYNC_COALESCE_MS) {
+      return false;
+    }
+    this._resyncInFlight = true;
+    this._resyncStartedMs = now;
+    if (this.onRequestSnapshot) {
+      this.onRequestSnapshot(this.sessionId, reason);
+    }
+    return true;
+  }
+
+  completeSnapshotRequest() {
+    this._resyncInFlight = false;
+    this._resyncStartedMs = 0;
+  }
+
   /**
    * Reincorpora al alumno a la sesión compartida solicitando una instantánea autoritativa.
    */
@@ -324,11 +349,41 @@ export class WorkbenchClassroomSync {
     this.syncStatus = 'stale';
     this.localRevision = 0;
     this.pendingRemoteRevision = 0;
+    this._resyncInFlight = false;
     this._notify();
-    if (this.onRequestSnapshot) {
-      this.onRequestSnapshot(this.sessionId, 'manual_resync');
-    }
+    this._triggerSnapshotRequest('manual_resync');
     return true;
+  }
+
+  /**
+   * Procesa confirmación `workbench_ack` tras reconexión SSE cuando el alumno ya estaba al día.
+   */
+  receiveAck(ack) {
+    if (!isPlainObject(ack) || ack.schema !== WORKBENCH_CLASSROOM_SCHEMA) return { action: 'rejected_invalid' };
+    if (ack.session !== this.sessionId) {
+      this.metrics.foreignSessionIgnored++;
+      return { action: 'ignored_foreign_session' };
+    }
+    if (!Number.isInteger(ack.revision) || ack.revision < 0) return { action: 'rejected_invalid' };
+    if (this.syncStatus === 'local_practice') {
+      this.pendingRemoteRevision = Math.max(this.pendingRemoteRevision, ack.revision);
+      this._notify();
+      return { action: 'deferred_local_practice' };
+    }
+    if (ack.revision === this.localRevision) {
+      this.syncStatus = 'synced';
+      this._resyncInFlight = false;
+      this._notify();
+      return { action: 'ack_synced', revision: ack.revision };
+    }
+    if (ack.revision > this.localRevision) {
+      this.syncStatus = 'stale';
+      this.metrics.gapRecoveries++;
+      this._notify();
+      this._triggerSnapshotRequest('ack_behind');
+      return { action: 'ack_behind_resync', revision: ack.revision };
+    }
+    return { action: 'ack_ignored', revision: ack.revision };
   }
 
   /**
@@ -422,46 +477,50 @@ export class WorkbenchClassroomSync {
       return { action: 'deferred_local_practice', revision: msg.revision };
     }
 
-    // 4. Detectar hueco de revisión en deltas -> solicitar instantánea autoritativa
+    // 4. Detectar hueco de revisión en deltas -> solicitar instantánea autoritativa (coalescida)
     if (msg.type === 'delta') {
       const expectedBase = this.localRevision;
       if (msg.baseRevision !== expectedBase || (this.lastLab && this.lastLab !== msg.lab && !msg.payload.snapshot)) {
         this.syncStatus = 'stale';
-        this.metrics.gapRecoveries++;
+        const requested = this._triggerSnapshotRequest('revision_gap');
+        if (requested) this.metrics.gapRecoveries++;
         this._notify();
-        if (this.onRequestSnapshot) {
-          this.onRequestSnapshot(this.sessionId, 'revision_gap');
-        }
         return {
           action: 'gap_detected_resync',
           expectedBase,
           receivedBase: msg.baseRevision,
           revision: msg.revision,
+          coalesced: !requested,
         };
       }
     }
 
     // 5. Reconstruir instantánea objetivo sin alterar presentación local del alumno
     let targetSnap = null;
+    let hasStateChange = false;
     if (msg.type === 'snapshot') {
       targetSnap = msg.payload.snapshot ? deepCloneSafe(msg.payload.snapshot) : null;
+      hasStateChange = Boolean(targetSnap);
+      this._resyncInFlight = false;
       this.metrics.snapshotsApplied++;
     } else {
       if (msg.payload.snapshot) {
         targetSnap = deepCloneSafe(msg.payload.snapshot);
+        hasStateChange = true;
       } else if (msg.payload.delta) {
         if (!this.lastSnapshot) {
           this.syncStatus = 'stale';
-          this.metrics.gapRecoveries++;
+          const requested = this._triggerSnapshotRequest('missing_base_snapshot');
+          if (requested) this.metrics.gapRecoveries++;
           this._notify();
-          if (this.onRequestSnapshot) {
-            this.onRequestSnapshot(this.sessionId, 'missing_base_snapshot');
-          }
-          return { action: 'gap_detected_resync', reason: 'missing_base_snapshot', revision: msg.revision };
+          return { action: 'gap_detected_resync', reason: 'missing_base_snapshot', revision: msg.revision, coalesced: !requested };
         }
         targetSnap = applySnapshotDelta(this.lastSnapshot, msg.payload.delta);
+        hasStateChange = true;
       } else {
+        // Cambio solo de foco/consigna: conservar snapshot y evitar reiniciar Packet Journey local
         targetSnap = this.lastSnapshot ? deepCloneSafe(this.lastSnapshot) : null;
+        hasStateChange = false;
       }
       this.metrics.deltasApplied++;
     }
@@ -481,6 +540,7 @@ export class WorkbenchClassroomSync {
         this.onApplyState({
           lab: msg.lab,
           snapshot: targetSnap,
+          hasStateChange,
           focusId: this.lastFocusId,
           instruction: this.lastInstruction,
           status: this.lastStatusCode,

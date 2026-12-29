@@ -2102,11 +2102,134 @@ console.log('[PASS] 33. Estabilizador anatómico multi-mano validado (2 manos, a
 
   // Integración en holo.html y ost/classroom.js
   const ostClsTxt = fs.readFileSync(path.join(webRoot, 'ost/classroom.js'), 'utf8');
-  for (const tok of ['onWorkbench', 'claimTeacherSession', 'fetchWorkbenchSnapshot', 'commitWorkbenchEnvelope', '/api/workbench/commit']) {
+  for (const tok of ['onWorkbench', 'onWorkbenchAck', 'X-Parallax-Client', 'claimTeacherSession', 'fetchWorkbenchSnapshot', 'commitWorkbenchEnvelope', '/api/workbench/commit']) {
     if (!ostClsTxt.includes(tok)) throw new Error(`Falta extensión Entrega 3 (${tok}) en web/ost/classroom.js`);
   }
-  for (const tok of ['WorkbenchClassroomSync', 'applyRemoteSnapshot', 'publishMasterWorkbenchCommit', 'enterLocalPractice', 'resyncClassroom', 'inp-wb-session']) {
+  for (const tok of ['WorkbenchClassroomSync', 'applyRemoteSnapshot', 'publishMasterWorkbenchCommit', 'enterLocalPractice', 'resyncClassroom', 'inp-wb-session', 'onWorkbenchAck', 'completeSnapshotRequest', "searchParams.delete('token')"]) {
     if (!holoHtml.includes(tok)) throw new Error(`Falta integración Entrega 3 (${tok}) en web/holo.html`);
   }
 }
 console.log('[PASS] 34. Entrega 3 Aula Workbench HTTP/SSE validada (2 clientes, deduplicación, sesión ajena, hueco→instantánea, stale y práctica local)');
+
+// 35. Auditoría adversaria: seguridad, casos límite de Aula SSE, Packet Journey preservado y fuzzing multi-mano
+{
+  const wbClsMod = await import('../CABE_2R_UNC/web/workbench/classroom.js');
+  const htMod = await import('../CABE_2R_UNC/web/shared/handTracking.js');
+
+  // 1. Rechazar caracteres de control, ANSI escape y snapshot corrupto con revision > 0
+  const ctrlEnv = {
+    schema: wbClsMod.WORKBENCH_CLASSROOM_SCHEMA,
+    session: 'aula-demo-01',
+    revision: 1,
+    baseRevision: 0,
+    lab: 'network',
+    type: 'snapshot',
+    payload: { snapshot: { ok: true }, instruction: 'Linea1\nInyectada' },
+  };
+  if (wbClsMod.validateClassroomEnvelope(ctrlEnv).ok) throw new Error('Debe rechazar saltos de línea/control en instruction');
+  const nullSnapEnv = {
+    schema: wbClsMod.WORKBENCH_CLASSROOM_SCHEMA,
+    session: 'aula-demo-01',
+    revision: 2,
+    baseRevision: 1,
+    lab: 'network',
+    type: 'snapshot',
+    payload: { snapshot: null, status: 'OK' },
+  };
+  if (wbClsMod.validateClassroomEnvelope(nullSnapEnv).reason !== 'BAD_SNAPSHOT') {
+    throw new Error('Debe rechazar snapshot null con revision > 0');
+  }
+
+  // 2. Coalescencia de huecos concurrentes (ráfaga de deltas faltantes -> 1 sola petición de instantánea) + ACK stale->synced
+  let snapRequests = 0;
+  const appliedMeta = [];
+  const stuEdge = new wbClsMod.WorkbenchClassroomSync({
+    role: 'student',
+    sessionId: 'aula-edge-01',
+    onApplyState: (s) => appliedMeta.push(s),
+    onRequestSnapshot: () => { snapRequests++; },
+  });
+  stuEdge.receiveEnvelope({
+    schema: wbClsMod.WORKBENCH_CLASSROOM_SCHEMA,
+    session: 'aula-edge-01',
+    revision: 1,
+    baseRevision: 0,
+    lab: 'network',
+    type: 'snapshot',
+    payload: { snapshot: { schema: 'parallax.workbench.network.v1', ports: { p1: 'c1' } }, status: 'OK' },
+  });
+  // Cambio solo de foco/consigna -> hasStateChange === false (NO interrumpe Packet Journey local)
+  stuEdge.receiveEnvelope({
+    schema: wbClsMod.WORKBENCH_CLASSROOM_SCHEMA,
+    session: 'aula-edge-01',
+    revision: 2,
+    baseRevision: 1,
+    lab: 'network',
+    type: 'delta',
+    payload: { focusId: 'sw1:eth2', instruction: 'Observa LED', status: 'FOCUS_SHARED' },
+  });
+  if (appliedMeta[appliedMeta.length - 1].hasStateChange !== false) {
+    throw new Error('Commit solo de foco/consigna debe marcar hasStateChange=false para no detener Packet Journey');
+  }
+
+  // Ráfaga de 3 huecos antes de recibir snapshot -> debe coalescerse en 1 sola solicitud
+  const g1 = stuEdge.receiveEnvelope({
+    schema: wbClsMod.WORKBENCH_CLASSROOM_SCHEMA,
+    session: 'aula-edge-01',
+    revision: 5,
+    baseRevision: 4,
+    lab: 'network',
+    type: 'delta',
+    payload: { delta: { ports: { p1: null } }, status: 'LINK_DOWN' },
+  });
+  const g2 = stuEdge.receiveEnvelope({
+    schema: wbClsMod.WORKBENCH_CLASSROOM_SCHEMA,
+    session: 'aula-edge-01',
+    revision: 6,
+    baseRevision: 5,
+    lab: 'network',
+    type: 'delta',
+    payload: { delta: { ports: { p1: 'c1' } }, status: 'LINK_UP' },
+  });
+  if (snapRequests !== 1 || g1.coalesced !== false || g2.coalesced !== true) {
+    throw new Error(`Coalescencia de huecos falló: snapRequests=${snapRequests}, g1=${JSON.stringify(g1)}, g2=${JSON.stringify(g2)}`);
+  }
+  stuEdge.completeSnapshotRequest();
+  stuEdge.receiveEnvelope({
+    schema: wbClsMod.WORKBENCH_CLASSROOM_SCHEMA,
+    session: 'aula-edge-01',
+    revision: 6,
+    baseRevision: 5,
+    lab: 'network',
+    type: 'snapshot',
+    payload: { snapshot: { schema: 'parallax.workbench.network.v1', ports: { p1: 'c1' } }, status: 'OK' },
+  });
+
+  // Desconexión + reconexión al día con workbench_ack -> sale de stale hacia synced sin duplicar estado
+  stuEdge.handleDisconnect();
+  if (stuEdge.syncStatus !== 'stale') throw new Error('Esperado stale tras desconexión');
+  const ackRes = stuEdge.receiveAck({ schema: wbClsMod.WORKBENCH_CLASSROOM_SCHEMA, session: 'aula-edge-01', revision: 6 });
+  if (ackRes.action !== 'ack_synced' || stuEdge.syncStatus !== 'synced') {
+    throw new Error(`workbench_ack debía recuperar stale -> synced: ${JSON.stringify(ackRes)}`);
+  }
+
+  // 3. Fuzzing adversario de handTracking.js (entradas corruptas, timestamps regresivos, 3 manos, NaN) -> 0 excepciones
+  const fuzzStab = new htMod.HandTrackingStabilizer();
+  const hostileInputs = [
+    [null, 10, 4 / 3],
+    [undefined, 20, Number.NaN],
+    [{}, 30, 0],
+    [{ landmarks: [null, undefined] }, 40, -1],
+    [{ landmarks: [[], [{ x: Number.NaN, y: Infinity }]] }, 50, 16 / 9],
+    [{ landmarks: [Array(21).fill({ x: 0.5, y: 0.5 }), Array(21).fill({ x: 0.1, y: 0.1 }), Array(21).fill({ x: 0.9, y: 0.9 })], handednesses: [[{ score: Number.NaN }]] }, 25, 4 / 3],
+    [{ landmarks: [] }, 25, 4 / 3],
+    [{ landmarks: [] }, 999999, 4 / 3],
+  ];
+  for (const [det, ts, asp] of hostileInputs) {
+    const out = fuzzStab.process(det, ts, asp);
+    if (!out || typeof out.state !== 'string') throw new Error('Fuzzing handTracking devolvió estado inválido');
+  }
+  const swEmpty = fuzzStab.swapActiveHand();
+  if (swEmpty.switched) throw new Error('swapActiveHand sin manos no debe reportar switched=true');
+}
+console.log('[PASS] 35. Auditoría adversaria validada (control chars, coalescencia de huecos, foco sin cortar tráfico, workbench_ack y fuzzing multi-mano)');

@@ -192,6 +192,7 @@ export function createClassroomClient(callbacks = {}) {
       try {
         const msg = JSON.parse(ev.data);
         if (msg.type === 'workbench' && callbacks.onWorkbench) callbacks.onWorkbench(msg.payload);
+        else if (msg.type === 'workbench_ack' && callbacks.onWorkbenchAck) callbacks.onWorkbenchAck(msg.payload);
         else if (msg.type === 'state' && callbacks.onState) callbacks.onState(msg.payload);
         else if (msg.type === 'imu' && callbacks.onImu) callbacks.onImu(msg.payload);
         else if (msg.type === 'status' && callbacks.onStatus) callbacks.onStatus(msg.payload);
@@ -208,7 +209,7 @@ export function createClassroomClient(callbacks = {}) {
       if (!ok) return { ok: false, error: 'lan_unavailable' };
     }
     try {
-      const headers = {};
+      const headers = { 'X-Parallax-Client': 'workbench' };
       if (typeof tokenHint === 'string' && tokenHint.trim()) {
         headers['X-Parallax-Teacher-Token'] = tokenHint.trim();
       }

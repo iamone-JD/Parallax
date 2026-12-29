@@ -7,7 +7,6 @@ estándar (`python3 -m unittest discover -s tests -p "test_station.py"`).
 from __future__ import annotations
 
 import json
-import queue
 import socket
 import sys
 import threading
@@ -28,6 +27,7 @@ from station.protocol import (
     ClassroomHub,
     ComplementaryImuFilter,
     MAX_B2_VIDEO_CLIENTS,
+    MAX_SSE_CLIENTS,
     MjpegUdpReassembler,
     WORKBENCH_CLASSROOM_SCHEMA,
     pack_imu_binary,
@@ -307,8 +307,12 @@ class TestParallaxMasterStation(unittest.TestCase):
             self.assertEqual(code_unauth, 403)
             self.assertEqual(srv.hub.wb_revision, 0)
 
-            # 2. Reclamar token desde loopback (PC Maestra)
-            code_claim, claim = self._post_json(f'{base}/api/workbench/claim', {})
+            # 2. Reclamar token desde loopback (PC Maestra) con cabecera anti-CSRF
+            code_claim, claim = self._post_json(
+                f'{base}/api/workbench/claim',
+                {},
+                {'X-Parallax-Client': 'workbench'},
+            )
             self.assertEqual(code_claim, 200)
             self.assertEqual(claim['teacherToken'], 'docente-secreto-2026')
             auth = {'X-Parallax-Teacher-Token': claim['teacherToken']}
@@ -605,6 +609,208 @@ class TestParallaxMasterStation(unittest.TestCase):
                 tracemalloc.stop()
 
         print(f'[METRICS] Workbench Aula HTTP/SSE escala: {json.dumps(metrics_report)}')
+
+    def test_security_concurrency_and_adversarial_edge_cases(self) -> None:
+        """Pruebas adversarias: CSRF, DNS rebinding, NaN JSON, control chars, carrera client_id y tope SSE."""
+        web_root = ROOT / 'CABE_2R_UNC' / 'web'
+        token = 'adversarial-secret-2026'
+        srv = ParallaxMasterServer(
+            web_root=web_root,
+            host='127.0.0.1',
+            http_port=0,
+            udp_imu_port=0,
+            udp_video_port=0,
+            multicast_group='',
+            session_id='aula-sec-01',
+            teacher_token=token,
+        )
+        srv.start()
+        stop_ev = threading.Event()
+        threads: list[threading.Thread] = []
+        try:
+            base = f'http://127.0.0.1:{srv.http_port}'
+            auth = {'X-Parallax-Teacher-Token': token}
+
+            # 1. Anti-CSRF / Cross-Origin / DNS Rebinding en claim y commit
+            c_nohdr, _ = self._post_json(f'{base}/api/workbench/claim', {})
+            self.assertEqual(c_nohdr, 403)
+
+            c_cors, _ = self._post_json(
+                f'{base}/api/workbench/claim',
+                {},
+                {'X-Parallax-Client': 'workbench', 'Origin': 'https://evil.example'},
+            )
+            self.assertEqual(c_cors, 403)
+
+            c_sfs, _ = self._post_json(
+                f'{base}/api/workbench/claim',
+                {},
+                {'X-Parallax-Client': 'workbench', 'Sec-Fetch-Site': 'cross-site'},
+            )
+            self.assertEqual(c_sfs, 403)
+
+            # DNS Rebinding: Host atacante apuntando a 127.0.0.1 sin token -> 403
+            c_rebind, _ = self._post_json(
+                f'{base}/api/workbench/claim',
+                {},
+                {'X-Parallax-Client': 'workbench', 'Host': f'evil.local:{srv.http_port}'},
+            )
+            self.assertEqual(c_rebind, 403)
+
+            # Content-Type text/plain (CSRF simple no-cors) en commit -> 415
+            req_plain = urllib.request.Request(
+                f'{base}/api/workbench/commit',
+                data=b'{"schema":"parallax.workbench.classroom.v1"}',
+                headers={'Content-Type': 'text/plain', 'X-Parallax-Teacher-Token': token},
+                method='POST',
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx_415:
+                urllib.request.urlopen(req_plain, timeout=2.0)
+            self.assertEqual(ctx_415.exception.code, 415)
+            ctx_415.exception.close()
+
+            # 2. JSON con NaN/Infinity, control chars, profundidad excesiva y >32 KB -> 400
+            req_nan = urllib.request.Request(
+                f'{base}/api/workbench/commit',
+                data=b'{"schema":"parallax.workbench.classroom.v1","session":"aula-sec-01","baseRevision":0,"lab":"network","type":"snapshot","payload":{"snapshot":{"x":NaN}}}',
+                headers={'Content-Type': 'application/json', 'X-Parallax-Teacher-Token': token},
+                method='POST',
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx_nan:
+                urllib.request.urlopen(req_nan, timeout=2.0)
+            self.assertEqual(ctx_nan.exception.code, 400)
+            ctx_nan.exception.close()
+
+            c_ctrl, _ = self._post_json(f'{base}/api/workbench/commit', {
+                'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                'session': 'aula-sec-01',
+                'baseRevision': 0,
+                'lab': 'network',
+                'type': 'snapshot',
+                'payload': {'snapshot': {'ok': True}, 'instruction': 'Hola\x1b[31mANSI'},
+            }, auth)
+            self.assertEqual(c_ctrl, 400)
+
+            deep: dict = {'leaf': 1}
+            for _ in range(14):
+                deep = {'nested': deep}
+            c_deep, _ = self._post_json(f'{base}/api/workbench/commit', {
+                'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                'session': 'aula-sec-01',
+                'baseRevision': 0,
+                'lab': 'network',
+                'type': 'snapshot',
+                'payload': {'snapshot': deep},
+            }, auth)
+            self.assertEqual(c_deep, 400)
+
+            c_big, _ = self._post_json(f'{base}/api/workbench/commit', {
+                'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                'session': 'aula-sec-01',
+                'baseRevision': 0,
+                'lab': 'network',
+                'type': 'snapshot',
+                'payload': {'snapshot': {'blob': 'A' * 40000}},
+            }, auth)
+            self.assertEqual(c_big, 400)
+
+            # Sesión malformada en snapshot y events -> 400
+            for bad_ep in ('/api/workbench/snapshot?session=../bad!', '/api/events?session=bad!sess'):
+                with self.assertRaises(urllib.error.HTTPError) as ctx_bad:
+                    urllib.request.urlopen(f'{base}{bad_ep}', timeout=2.0)
+                self.assertEqual(ctx_bad.exception.code, 400)
+                ctx_bad.exception.close()
+
+            # 3. Top-level __replace__ limpia claves antiguas sin filtrar la marca __replace__
+            c_r1, _ = self._post_json(f'{base}/api/workbench/commit', {
+                'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                'session': 'aula-sec-01',
+                'baseRevision': 0,
+                'lab': 'network',
+                'type': 'snapshot',
+                'payload': {'snapshot': {'oldKey': 1, 'keep': 2}, 'status': 'OK'},
+            }, auth)
+            self.assertEqual(c_r1, 200)
+            c_r2, _ = self._post_json(f'{base}/api/workbench/commit', {
+                'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                'session': 'aula-sec-01',
+                'baseRevision': 1,
+                'lab': 'network',
+                'type': 'delta',
+                'payload': {'delta': {'__replace__': True, 'keep': 3}, 'status': 'OK'},
+            }, auth)
+            self.assertEqual(c_r2, 200)
+            with urllib.request.urlopen(f'{base}/api/workbench/snapshot?session=aula-sec-01', timeout=2.0) as resp:
+                self.assertEqual(resp.headers.get('X-Frame-Options'), 'DENY')
+                self.assertEqual(resp.headers.get('Cross-Origin-Resource-Policy'), 'same-origin')
+                snap2 = json.loads(resp.read().decode('utf-8'))
+                self.assertEqual(snap2['payload']['snapshot'], {'keep': 3})
+                self.assertNotIn('__replace__', snap2['payload']['snapshot'])
+
+            # 4. Carrera de recarga con el mismo client_id: el cierre del hilo viejo NO borra al nuevo suscriptor
+            ev_old: list[dict] = []
+            ev_new: list[dict] = []
+            t_old, _ = self._start_sse_reader(f'{base}/api/events?role=student&id=reload-1&session=aula-sec-01', stop_ev, ev_old)
+            time.sleep(0.06)
+            t_new, _ = self._start_sse_reader(f'{base}/api/events?role=student&id=reload-1&session=aula-sec-01&since=2', stop_ev, ev_new)
+            threads.extend([t_old, t_new])
+            t_old.join(timeout=1.5)
+            self.assertFalse(t_old.is_alive(), 'El hilo SSE reemplazado debía terminar inmediatamente')
+
+            # Confirmar que el nuevo suscriptor recibe rev 3
+            c_r3, _ = self._post_json(f'{base}/api/workbench/commit', {
+                'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                'session': 'aula-sec-01',
+                'baseRevision': 2,
+                'lab': 'network',
+                'type': 'delta',
+                'payload': {'focusId': 'sw1:eth2', 'status': 'FOCUS_SHARED'},
+            }, auth)
+            self.assertEqual(c_r3, 200)
+            deadline = time.time() + 1.5
+            while time.time() < deadline:
+                if any(e.get('type') == 'workbench' and e['payload']['revision'] == 3 for e in ev_new):
+                    break
+                time.sleep(0.02)
+            self.assertTrue(any(e.get('type') == 'workbench' and e['payload']['revision'] == 3 for e in ev_new))
+
+            # 5. Prioridad de Last-Event-ID sobre ?since= atrasado -> devuelve workbench_ack sin duplicados
+            ev_ack: list[dict] = []
+            t_ack, _ = self._start_sse_reader(
+                f'{base}/api/events?role=student&id=ack-stu&session=aula-sec-01&since=1',
+                stop_ev,
+                ev_ack,
+                headers={'Last-Event-ID': '3'},
+            )
+            threads.append(t_ack)
+            deadline = time.time() + 1.5
+            while time.time() < deadline:
+                if any(e.get('type') == 'workbench_ack' for e in ev_ack):
+                    break
+                time.sleep(0.02)
+            acks = [e['payload'] for e in ev_ack if e.get('type') == 'workbench_ack']
+            replayed_wb = [e for e in ev_ack if e.get('type') == 'workbench']
+            self.assertEqual(len(acks), 1)
+            self.assertEqual(acks[0]['revision'], 3)
+            self.assertEqual(len(replayed_wb), 0)
+
+            # 6. Tope de conexiones SSE (MAX_SSE_CLIENTS) -> cliente extra devuelve None / 503
+            dummy_subs = []
+            while len(srv.hub.subscribers) < MAX_SSE_CLIENTS:
+                sub = srv.hub.register_sse(f'cap-{len(dummy_subs)}', 'student', 'front', session='aula-sec-01')
+                self.assertIsNotNone(sub)
+                dummy_subs.append(sub)
+            with self.assertRaises(urllib.error.HTTPError) as ctx_503:
+                urllib.request.urlopen(f'{base}/api/events?role=student&id=overflow-cli&session=aula-sec-01', timeout=2.0)
+            self.assertEqual(ctx_503.exception.code, 503)
+            ctx_503.exception.close()
+            for ds in dummy_subs:
+                srv.hub.unregister_sse(ds)
+        finally:
+            stop_ev.set()
+            srv.stop()
+            for t in threads:
+                t.join(timeout=1.5)
 
 
 def main() -> None:

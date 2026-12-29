@@ -33,7 +33,7 @@ flowchart TB
 
     subgraph DEVOPS["Build, Pruebas y Despliegue"]
         PY["Python 3 (generar.py · empaquetar.py · construir.py)\nglTF 2.0 (.glb) + Respaldo_3D.html + ZIP"]
-        TEST["Node.js 22+ + Python 3\n34 pruebas automatizadas (verificar.mjs + 7 unittest)"]
+        TEST["Node.js 22+ + Python 3\n35 pruebas automatizadas (verificar.mjs + 8 unittest)"]
         CI["GitHub Actions (mínimo privilegio)\nGitHub Pages HTTPS + _headers OWASP"]
     end
 
@@ -113,8 +113,8 @@ flowchart TB
 |---|---|---|
 | **Generación 3D offline** | **Python 3** stdlib (`CABE_2R_UNC/generar.py`) | Genera binarios **glTF 2.0 (`.glb`)** (`A.glb`, `B.glb`, `C.glb`, `AB.glb`) con validación de cabeceras, alineación, normales y dimensiones. |
 | **Empaquetado offline** | **Python 3** stdlib (`empaquetar.py`, `construir.py`) | Inyecta `view.js` y los 4 `.glb` en base64 para producir `Respaldo_3D.html` (100% autónomo) y construye `CABE_2R_UNC.zip` (50 archivos, con filtro anti-symlink y exclusión de secretos). |
-| **Suite de pruebas** | **Node.js 22+** (`tests/verificar.mjs`) + **Python 3.12+** (`tests/test_station.py` `unittest`) | **34 pruebas automatizadas**: sintaxis JS y módulo `holo.html`, FK/IK, Jacobiano/colisiones/Pick&Place, GLB dinámico, CSV + CWE-1236, QR ISO 18004, DLT/HSV, seguridad XSS/CSP/OWASP, perfiles PBR, simulador L1–L3, modelo atómico + ondas `1s..3d`, **0 fugas GPU (`geo=0, mat=0, tex=0`) en los 3 laboratorios + Workbench**, óptica OST, loopback HTTP+UDP + ensayo de escala 2/25 clientes SSE (`7` casos `unittest discover`), Entregas 1–3 de Parallax Workbench y estabilizador multi-mano (`handTracking.js`). |
-| **CI / CD y Hosting** | **GitHub Actions** (`.github/workflows/ci-pages.yml`) + **GitHub Pages** | Ejecuta build + 34 pruebas en `main`, `dev` y `feat/**` con privilegios mínimos (`permissions: {}`, `persist-credentials: false`) y despliega `CABE_2R_UNC/web/` en HTTPS (`https://iamone-jd.github.io/Parallax/`). Incluye `web/_headers` listo para Cloudflare Pages. |
+| **Suite de pruebas** | **Node.js 22+** (`tests/verificar.mjs`) + **Python 3.12+** (`tests/test_station.py` `unittest`) | **35 pruebas automatizadas**: sintaxis JS y módulo `holo.html`, FK/IK, Jacobiano/colisiones/Pick&Place, GLB dinámico, CSV + CWE-1236, QR ISO 18004, DLT/HSV, seguridad XSS/CSP/OWASP, perfiles PBR, simulador L1–L3, modelo atómico + ondas `1s..3d`, **0 fugas GPU (`geo=0, mat=0, tex=0`) en los 3 laboratorios + Workbench**, óptica OST, loopback HTTP+UDP + ensayo de escala 2/25 clientes SSE + pruebas adversarias CSRF/DNS-rebinding/concurrencia/fuzzing (`8` casos `unittest discover`), Entregas 1–3 de Parallax Workbench y estabilizador multi-mano (`handTracking.js`). |
+| **CI / CD y Hosting** | **GitHub Actions** (`.github/workflows/ci-pages.yml`) + **GitHub Pages** | Ejecuta build + 35 pruebas en `main`, `dev` y `feat/**` con privilegios mínimos (`permissions: {}`, `persist-credentials: false`) y despliega `CABE_2R_UNC/web/` en HTTPS (`https://iamone-jd.github.io/Parallax/`). Incluye `web/_headers` listo para Cloudflare Pages. |
 
 ---
 

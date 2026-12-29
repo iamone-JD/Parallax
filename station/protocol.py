@@ -42,12 +42,32 @@ VALID_WORKBENCH_TYPES = ('snapshot', 'delta')
 MAX_WORKBENCH_HISTORY = 64
 MAX_WORKBENCH_PAYLOAD_BYTES = 32 * 1024
 MAX_WORKBENCH_JSON_DEPTH = 10
+MAX_SSE_CLIENTS = 64
 
 _SESSION_RE = re.compile(r'^[A-Za-z0-9_-]{1,48}$')
+_CLIENT_ID_RE = re.compile(r'^[A-Za-z0-9._-]{1,48}$')
 _ID_RE = re.compile(r'^[A-Za-z0-9._:-]{1,64}$')
 _STATUS_RE = re.compile(r'^[A-Za-z0-9_-]{1,48}$')
+_CTRL_CHARS_RE = re.compile(r'[\x00-\x1f\x7f]')
 _FORBIDDEN_KEYS = frozenset({'__proto__', 'constructor', 'prototype'})
 _UNSAFE_URI_RE = re.compile(r'^(?:javascript:|data:|vbscript:|file:|http://)', re.IGNORECASE)
+
+
+def reject_json_non_finite(token: str) -> Any:
+    """Impide que json.loads acepte NaN/Infinity/-Infinity no estándar."""
+    raise ValueError(f'non_finite_json_constant:{token}')
+
+
+def _strip_replace_markers(value: Any) -> Any:
+    if isinstance(value, list):
+        return [_strip_replace_markers(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            k: _strip_replace_markers(v)
+            for k, v in value.items()
+            if k != '__replace__' and k not in _FORBIDDEN_KEYS
+        }
+    return value
 
 
 def _validate_json_tree(value: Any, depth: int = 0) -> bool:
@@ -59,7 +79,7 @@ def _validate_json_tree(value: Any, depth: int = 0) -> bool:
     if isinstance(value, (int, float)):
         return math.isfinite(value)
     if isinstance(value, str):
-        if len(value) > 512:
+        if len(value) > 512 or _CTRL_CHARS_RE.search(value):
             return False
         if _UNSAFE_URI_RE.match(value.strip()):
             return False
@@ -72,7 +92,7 @@ def _validate_json_tree(value: Any, depth: int = 0) -> bool:
         if len(value) > 128:
             return False
         for k, v in value.items():
-            if not isinstance(k, str) or not k or len(k) > 96 or k in _FORBIDDEN_KEYS:
+            if not isinstance(k, str) or not k or len(k) > 96 or k in _FORBIDDEN_KEYS or _CTRL_CHARS_RE.search(k):
                 return False
             if not _validate_json_tree(v, depth + 1):
                 return False
@@ -81,26 +101,34 @@ def _validate_json_tree(value: Any, depth: int = 0) -> bool:
 
 
 def _merge_snapshot_delta(base_snap: dict[str, Any] | None, delta: dict[str, Any]) -> dict[str, Any]:
-    """Aplica un delta compacto sobre la instantánea previa del laboratorio sin mutar la original."""
+    """Aplica un delta compacto sobre la instantánea previa sin mutar la original ni filtrar __replace__."""
+    if delta.get('__replace__') is True:
+        return _strip_replace_markers(delta)
     merged = json.loads(json.dumps(base_snap)) if isinstance(base_snap, dict) else {}
     for k, v in delta.items():
-        if k in _FORBIDDEN_KEYS:
+        if k in _FORBIDDEN_KEYS or k == '__replace__':
             continue
         if isinstance(v, dict) and isinstance(merged.get(k), dict) and not v.get('__replace__'):
             merged[k] = _merge_snapshot_delta(merged[k], v)
         else:
-            if isinstance(v, dict) and '__replace__' in v:
-                cleaned = {ck: cv for ck, cv in v.items() if ck != '__replace__'}
-                merged[k] = cleaned
-            else:
-                merged[k] = v
+            merged[k] = _strip_replace_markers(v)
     return merged
 
 
+def is_valid_session_id(raw: str | None) -> bool:
+    return isinstance(raw, str) and bool(_SESSION_RE.match(raw))
+
+
 def sanitize_session_id(raw: str | None, fallback: str = 'aula-demo-01') -> str:
-    if isinstance(raw, str) and _SESSION_RE.match(raw):
-        return raw
+    if is_valid_session_id(raw):
+        return raw  # type: ignore[return-value]
     return fallback
+
+
+def sanitize_client_id(raw: str | None) -> str:
+    if isinstance(raw, str) and _CLIENT_ID_RE.match(raw):
+        return raw
+    return f'sse-{secrets.token_hex(4)}'
 
 
 def validate_workbench_commit(data: Any) -> tuple[bool, str]:
@@ -134,7 +162,7 @@ def validate_workbench_commit(data: Any) -> tuple[bool, str]:
 
     instruction = payload.get('instruction')
     if instruction is not None:
-        if not isinstance(instruction, str) or len(instruction) > 240:
+        if not isinstance(instruction, str) or len(instruction) > 240 or _CTRL_CHARS_RE.search(instruction):
             return False, 'invalid_instruction'
         if _UNSAFE_URI_RE.match(instruction.strip()):
             return False, 'unsafe_instruction'
@@ -310,6 +338,7 @@ class SseSubscriber:
     connected_at: float = field(default_factory=time.time)
     dropped_wb_events: int = 0
     resync_snapshots: int = 0
+    closed: bool = False
 
 
 class ClassroomHub:
@@ -411,10 +440,10 @@ class ClassroomHub:
 
             # Actualizar estado canónico del servidor (para instantáneas y recuperación de clientes lentos)
             if msg_type == 'snapshot':
-                self.wb_snapshot = json.loads(json.dumps(payload['snapshot']))
+                self.wb_snapshot = _strip_replace_markers(json.loads(json.dumps(payload['snapshot'])))
             else:
                 if isinstance(payload.get('snapshot'), dict):
-                    self.wb_snapshot = json.loads(json.dumps(payload['snapshot']))
+                    self.wb_snapshot = _strip_replace_markers(json.loads(json.dumps(payload['snapshot'])))
                 elif isinstance(payload.get('delta'), dict):
                     base_for_merge = None if lab_changed else self.wb_snapshot
                     self.wb_snapshot = _merge_snapshot_delta(base_for_merge, payload['delta'])
@@ -481,22 +510,37 @@ class ClassroomHub:
         zone: str,
         session: str | None = None,
         since_revision: int | None = None,
-    ) -> SseSubscriber:
+    ) -> SseSubscriber | None:
         clean_role = role if role in ('master', 'student') else 'student'
         clean_zone = zone if zone in VALID_ZONES else 'front'
         clean_session = sanitize_session_id(session, fallback=self.wb_session)
-        sub = SseSubscriber(client_id=client_id[:32], role=clean_role, zone=clean_zone, session=clean_session)
+        clean_cid = sanitize_client_id(client_id)
+        sub = SseSubscriber(client_id=clean_cid, role=clean_role, zone=clean_zone, session=clean_session)
 
         initial_msgs: list[dict[str, Any]] = []
+        superseded: SseSubscriber | None = None
         with self._lock:
-            self.subscribers[sub.client_id] = sub
+            existing = self.subscribers.get(clean_cid)
+            if existing is None and len(self.subscribers) >= MAX_SSE_CLIENTS:
+                return None
+            if existing is not None:
+                existing.closed = True
+                superseded = existing
+            self.subscribers[clean_cid] = sub
             initial_msgs.append({'type': 'state', 'payload': dict(self.latest_state)})
 
             # Resolver carrera entre instantánea y suscripción dentro del mismo lock atómico
             if clean_role == 'student' and clean_session == self.wb_session and self.wb_revision > 0:
                 if since_revision is not None and since_revision == self.wb_revision:
-                    # El cliente ya está al día: no enviar duplicados
-                    pass
+                    # El cliente reconectó estando ya al día: enviar ACK compacto para salir de `stale` sin duplicar
+                    initial_msgs.append({
+                        'type': 'workbench_ack',
+                        'payload': {
+                            'schema': WORKBENCH_CLASSROOM_SCHEMA,
+                            'session': self.wb_session,
+                            'revision': self.wb_revision,
+                        },
+                    })
                 elif (
                     since_revision is not None
                     and 0 < since_revision < self.wb_revision
@@ -510,13 +554,22 @@ class ClassroomHub:
                     snap_env = self._build_workbench_snapshot_locked()
                     initial_msgs.append({'type': 'workbench', 'id': snap_env['revision'], 'payload': snap_env})
 
+        if superseded is not None:
+            # Despertar inmediatamente el hilo antiguo para que cierre limpio sin tocar el nuevo suscriptor
+            self._enqueue(superseded, {'type': '_close'})
         for msg in initial_msgs:
             self._enqueue(sub, msg)
         return sub
 
-    def unregister_sse(self, client_id: str) -> None:
+    def unregister_sse(self, client_or_sub: str | SseSubscriber) -> None:
+        """Elimina un suscriptor solo si sigue siendo la instancia vigente (evita carreras en recarga)."""
         with self._lock:
-            self.subscribers.pop(client_id, None)
+            if isinstance(client_or_sub, SseSubscriber):
+                cur = self.subscribers.get(client_or_sub.client_id)
+                if cur is client_or_sub:
+                    del self.subscribers[client_or_sub.client_id]
+            else:
+                self.subscribers.pop(client_or_sub, None)
 
     def register_udp_target(self, host: str, port: int) -> bool:
         with self._lock:
