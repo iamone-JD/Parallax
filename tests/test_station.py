@@ -20,7 +20,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from hardware.ost_glasses.pi_zero_client.client_pi import build_hybrid_url
-from station.hand_bridge import detect_pinch_from_landmarks, validate_palm_landmarks
+from station.hand_bridge import detect_pinch_from_landmarks, select_active_hand, validate_palm_landmarks
 from station.protocol import (
     ClassroomHub,
     ComplementaryImuFilter,
@@ -116,6 +116,32 @@ class TestParallaxMasterStation(unittest.TestCase):
         valid_lm[8] = (0.46, 0.49)
         self.assertTrue(validate_palm_landmarks(valid_lm))
         self.assertTrue(detect_pinch_from_landmarks(valid_lm)['pinching'])
+
+        # Multi-mano: si la mano 0 está cerrada en el borde (teléfono) y la mano 1 está abierta en el centro, elige mano 1
+        edge_closed = [(0.12, 0.72)] * 21
+        edge_closed[0] = (0.12, 0.84)
+        edge_closed[5] = (0.07, 0.68)
+        edge_closed[9] = (0.12, 0.66)
+        edge_closed[13] = (0.16, 0.68)
+        edge_closed[17] = (0.19, 0.72)
+        for tip_i, mcp_i in ((8, 5), (12, 9), (16, 13), (20, 17)):
+            edge_closed[tip_i] = (edge_closed[mcp_i][0], edge_closed[mcp_i][1] + 0.01)
+
+        center_open = [(0.52, 0.55)] * 21
+        center_open[0] = (0.52, 0.72)
+        center_open[5] = (0.46, 0.54)
+        center_open[9] = (0.52, 0.52)
+        center_open[13] = (0.56, 0.54)
+        center_open[17] = (0.60, 0.58)
+        center_open[8] = (0.45, 0.34)
+        center_open[12] = (0.52, 0.31)
+        center_open[16] = (0.57, 0.35)
+        center_open[20] = (0.62, 0.41)
+
+        chosen = select_active_hand([edge_closed, center_open])
+        self.assertIs(chosen, center_open)
+        self.assertIs(select_active_hand([lm, center_open]), center_open)
+
         url = build_hybrid_url('192.168.1.10', 8080, 'network', 'left', 'ips_240x240')
         self.assertIn('role=student', url)
         self.assertIn('zone=left', url)

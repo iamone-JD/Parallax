@@ -456,6 +456,7 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 6px;
       padding: 5px 8px;
       font: 600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace;
       color: var(--accent);
@@ -463,6 +464,21 @@
       border-top: 1px solid var(--border);
     }
     .cam-pip .cam-bar.pinching { color: var(--orange); }
+    .cam-swap-btn {
+      flex: 0 0 auto;
+      padding: 2px 6px;
+      border-radius: 6px;
+      border: 1px solid rgba(0, 229, 255, 0.42);
+      background: rgba(11, 13, 16, 0.72);
+      color: var(--text);
+      font: 700 9.5px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+      cursor: pointer;
+    }
+    .cam-swap-btn.multi {
+      border-color: var(--ok);
+      color: var(--ok);
+    }
+    .cam-swap-btn:hover { background: rgba(0, 229, 255, 0.16); }
     @media (max-width: 720px) {
       .cam-pip {
         top: 66px;
@@ -813,7 +829,7 @@
     </div>
     <div class="cam-bar" id="cam-bar">
       <span id="cam-state">BUSCANDO MANO</span>
-      <span>PELLIZCA</span>
+      <button type="button" class="cam-swap-btn" id="btn-cam-swap" title="Cambiar la mano activa cuando hay 2 manos visibles">AUTO</button>
     </div>
   </div>
 
@@ -2171,6 +2187,7 @@
     const camCtx = camOverlay.getContext('2d');
     const camBar = document.getElementById('cam-bar');
     const camState = document.getElementById('cam-state');
+    const btnCamSwap = document.getElementById('btn-cam-swap');
 
     const HAND_CONNECTIONS = [
       [0,1],[1,2],[2,3],[3,4],
@@ -2201,7 +2218,7 @@
       const modelUrl = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
       const commonOpts = {
         runningMode: 'VIDEO',
-        numHands: 1,
+        numHands: HAND_TRACKING_DEFAULTS.numHands,
         minHandDetectionConfidence: HAND_TRACKING_DEFAULTS.minHandDetectionConfidence,
         minHandPresenceConfidence: HAND_TRACKING_DEFAULTS.minHandPresenceConfidence,
         minTrackingConfidence: HAND_TRACKING_DEFAULTS.minTrackingConfidence,
@@ -2234,10 +2251,26 @@
       camCtx.clearRect(0, 0, camOverlay.width, camOverlay.height);
       camPip.classList.remove('active');
       camCursorRing.visible = false;
+      btnCamSwap.textContent = 'AUTO';
+      btnCamSwap.classList.remove('multi');
       btnCam.setAttribute('aria-pressed', 'false');
       btnCam.textContent = '✋ Control por cámara (Manos)';
       handleSphere.scale.setScalar(1.0);
     }
+
+    btnCamSwap.onclick = () => {
+      const sw = handStabilizer.swapActiveHand();
+      if (sw.switched) {
+        if (camPinching) cancelActiveDragAndGestures('hand_switch');
+        camPinching = false;
+        camAimLabId = null;
+        peaceFrames = 0;
+        camState.textContent = '⇄ MANO ACTIVA CAMBIADA';
+      } else {
+        handStabilizer.clearManualLock();
+        btnCamSwap.textContent = 'AUTO';
+      }
+    };
 
     btnCam.onclick = async () => {
       if (camActive) {
@@ -2301,6 +2334,8 @@
         camAimLabId = null;
         peaceFrames = 0;
         camBar.classList.remove('pinching');
+        btnCamSwap.textContent = 'AUTO';
+        btnCamSwap.classList.remove('multi');
         if (hand.state === 'acquiring') {
           camState.textContent = 'CALIBRANDO PALMA…';
         } else if (hand.reason && hand.reason !== 'NO_HAND') {
@@ -2312,6 +2347,41 @@
         camCursorRing.material.color.setHex(0x22d3ee);
         handleSphere.scale.setScalar(1.0);
         return;
+      }
+
+      if (hand.switchedHand) {
+        if (camPinching) cancelActiveDragAndGestures('hand_switch');
+        camAimLabId = null;
+        peaceFrames = 0;
+      }
+
+      const multiHands = hand.activeHandCount > 1;
+      btnCamSwap.classList.toggle('multi', multiHands);
+      btnCamSwap.textContent = multiHands
+        ? (hand.manualLocked ? '⇄ FIJA (2)' : '⇄ CAMBIAR (2)')
+        : 'AUTO';
+
+      // Dibujar primero cualquier mano secundaria (pasiva/teléfono) en tono atenuado
+      if (Array.isArray(hand.allHands)) {
+        for (const sec of hand.allHands) {
+          if (sec.active || !sec.landmarks) continue;
+          const slm = sec.landmarks;
+          camCtx.save();
+          camCtx.globalAlpha = 0.42;
+          camCtx.strokeStyle = '#94a3b8';
+          camCtx.lineWidth = 1.4;
+          for (const [a, b] of HAND_CONNECTIONS) {
+            camCtx.beginPath();
+            camCtx.moveTo(slm[a].x * w, slm[a].y * h);
+            camCtx.lineTo(slm[b].x * w, slm[b].y * h);
+            camCtx.stroke();
+          }
+          camCtx.fillStyle = '#94a3b8';
+          camCtx.beginPath();
+          camCtx.arc(sec.palmCenter.x * w, sec.palmCenter.y * h, 2.8, 0, Math.PI * 2);
+          camCtx.fill();
+          camCtx.restore();
+        }
       }
 
       const lm = hand.landmarks;
@@ -2455,9 +2525,10 @@
           peaceFrames = 0;
           if (nowMs > peaceCooldownUntil - 600) {
             const confPct = Math.round(hand.confidence * 100);
+            const multiTag = hand.activeHandCount > 1 ? ' · 2M' : '';
             camState.textContent = nearGrabbable
-              ? `PELLIZCA PARA AGARRAR RJ45 (${confPct}%)`
-              : `PALMA OK ${confPct}% · ✌️ ACCIÓN`;
+              ? `PELLIZCA RJ45 (${confPct}%${multiTag})`
+              : `PALMA OK ${confPct}%${multiTag} · ✌️`;
           }
         }
       }

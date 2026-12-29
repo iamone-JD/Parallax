@@ -1,26 +1,32 @@
 /**
- * Módulo de estabilización, validación anatómica y gestos invariantes a escala para Parallax XR.
+ * Módulo de estabilización, validación anatómica, seguimiento multi-mano (hasta 2 manos)
+ * y gestos invariantes a escala para Parallax XR.
  *
- * Resuelve los falsos positivos y "puntos extraños" frecuentes en MediaPipe Hands:
- * - Valida confianza de lateralidad (handedness) y proporciones anatómicas reales de la palma
- *   (descarta micro-manos fantasma en fondos/rostros, colapsos lineales y "dedos estirados").
- * - Aplica filtro One-Euro adaptativo (bajo temblor en reposo, baja latencia al mover rápido)
- *   sobre los 21 landmarks con recorte de picos por fotograma (outlier guard).
- * - Exige confirmación multi-cuadro para adquirir mano/pellizco y ofrece ventana de gracia breve
- *   ante 1–3 fotogramas perdidos para no soltar objetos bruscamente.
- * - Normaliza el pellizco (pulgar #4 – índice #8) y el gesto ✌️ por el tamaño real de la palma
- *   corregido por relación de aspecto del video (funciona igual cerca o lejos de la cámara).
+ * Resuelve dos problemas reales de seguimiento con webcam:
+ * 1. Puntos extraños / falsos positivos:
+ *    - Valida confianza de lateralidad (handedness) y proporciones anatómicas reales de la palma
+ *      (escala, aspecto, área 2D del triángulo de palma #0-#5-#17 y continuidad ósea).
+ *    - Aplica filtro One-Euro adaptativo independiente por mano con freno de picos de un cuadro.
+ *    - Exige confirmación multi-cuadro para adquirir mano/pellizco y ventana de gracia breve.
+ * 2. Bloqueo en mano pasiva (ej. sosteniendo un teléfono para grabar mientras la otra mano prueba):
+ *    - Rastrea simultáneamente hasta 2 manos con emparejamiento 2×2 por identidad espacial
+ *      (evita cruces de filtros cuando MediaPipe intercambia el orden de sus índices).
+ *    - Si la mano #0 es inválida/parcial (ocluida por el teléfono) y la #1 es válida, adopta #1.
+ *    - Si ambas son válidas, selecciona automáticamente la mano activa combinando movimiento,
+ *      articulación pulgar-índice, apertura de palma, centralidad y área frontal; mantiene
+ *      bloqueo anti-parpadeo durante arrastres reales y permite cambio manual 1-clic (`swapActiveHand`).
  *
  * Módulo ES puro sin dependencias externas ni acceso DOM.
  */
 
 export const HAND_TRACKING_DEFAULTS = Object.freeze({
-  minHandDetectionConfidence: 0.72,
-  minHandPresenceConfidence: 0.70,
-  minTrackingConfidence: 0.68,
-  minHandednessScore: 0.65,
+  numHands: 2,
+  minHandDetectionConfidence: 0.64,
+  minHandPresenceConfidence: 0.62,
+  minTrackingConfidence: 0.60,
+  minHandednessScore: 0.62,
   minPalmScale: 0.055,
-  maxPalmScale: 0.62,
+  maxPalmScale: 0.60,
   minPalmAspect: 0.25,
   maxPalmAspect: 1.95,
   minPalmAreaRatio: 0.08,
@@ -35,6 +41,10 @@ export const HAND_TRACKING_DEFAULTS = Object.freeze({
   oneEuroMinCutoff: 1.4,
   oneEuroBeta: 6.0,
   oneEuroDCutoff: 1.0,
+  maxMatchDist: 0.48,
+  switchMargin: 0.12,
+  switchConfirmFrames: 3,
+  staticReleaseMs: 650,
 });
 
 const PALM_ANCHOR_INDICES = [0, 5, 9, 13, 17];
@@ -45,11 +55,51 @@ const FINGER_CHAINS = [
   [0, 13, 14, 15, 16],
   [0, 17, 18, 19, 20],
 ];
+const OPENNESS_PAIRS = [
+  [5, 8],
+  [9, 12],
+  [13, 16],
+  [17, 20],
+];
+
+function clamp01(v) {
+  return v < 0 ? 0 : (v > 1 ? 1 : v);
+}
 
 export function aspectDist(a, b, aspect = 4 / 3) {
   const dx = (a.x - b.x) * aspect;
   const dy = a.y - b.y;
   return Math.hypot(dx, dy);
+}
+
+/**
+ * Estima qué tan abierta/activa está la palma (0 = puño cerrado o agarrando teléfono, 1 = dedos desplegados).
+ */
+export function computeHandOpenness(lm, aspect = 4 / 3) {
+  if (!Array.isArray(lm) || lm.length < 21) return 0;
+  const wrist = lm[0];
+  let sum = 0;
+  for (const [mcpIdx, tipIdx] of OPENNESS_PAIRS) {
+    const mcpDist = Math.max(0.02, aspectDist(wrist, lm[mcpIdx], aspect));
+    const tipDist = aspectDist(wrist, lm[tipIdx], aspect);
+    sum += clamp01((tipDist / mcpDist - 0.95) / 0.85);
+  }
+  return sum / OPENNESS_PAIRS.length;
+}
+
+/**
+ * Penaliza manos pegadas a los bordes del encuadre (típica postura sosteniendo un teléfono)
+ * y premia manos bien encuadradas dentro del área útil de trabajo.
+ */
+export function computeHandCentrality(palmCenter, palmScale = 0.16) {
+  const cx = palmCenter.x;
+  const cy = palmCenter.y;
+  const radial = Math.hypot((cx - 0.5) * 1.45, (cy - 0.5) * 1.45);
+  const centerScore = clamp01(1 - radial * 0.95);
+  const edgeDist = Math.min(cx, 1 - cx, cy, 1 - cy);
+  const edgeFactor = clamp01((edgeDist - 0.02) / 0.12) * 0.78 + 0.22;
+  const oversizePenalty = palmScale > 0.42 ? clamp01(1 - (palmScale - 0.42) * 2.2) : 1.0;
+  return clamp01(centerScore * edgeFactor * oversizePenalty);
 }
 
 /**
@@ -104,8 +154,9 @@ export function validateHandLandmarks(rawLm, opts = {}) {
   const v2x = (pinkyMcp.x - wrist.x) * aspect;
   const v2y = pinkyMcp.y - wrist.y;
   const palmTriArea = Math.abs(v1x * v2y - v1y * v2x) * 0.5;
-  if (palmTriArea < palmScale * palmScale * cfg.minPalmAreaRatio) {
-    return { valid: false, reason: 'COLLAPSED_PALM', palmTriArea, palmScale };
+  const palmAreaNorm = palmTriArea / Math.max(palmScale * palmScale, 1e-5);
+  if (palmAreaNorm < cfg.minPalmAreaRatio) {
+    return { valid: false, reason: 'COLLAPSED_PALM', palmTriArea, palmAreaNorm, palmScale };
   }
 
   // Verificar alcance máximo desde muñeca y continuidad de segmentos óseos
@@ -143,6 +194,7 @@ export function validateHandLandmarks(rawLm, opts = {}) {
     palmLen,
     palmWidth,
     palmAspect,
+    palmAreaNorm,
     palmCenter: { x: cx, y: cy },
     handednessScore,
   };
@@ -207,21 +259,17 @@ class OneEuroFilter1D {
   }
 }
 
-/**
- * Estabilizador temporal completo para seguimiento de mano con webcam.
- * Filtra los 21 landmarks con One-Euro, bloquea picos atípicos de un fotograma,
- * requiere confirmación al adquirir una nueva mano y calcula pellizco invariante a distancia.
- */
-export class HandTrackingStabilizer {
-  constructor(opts = {}) {
-    this.cfg = { ...HAND_TRACKING_DEFAULTS, ...opts };
+class HandSlot {
+  constructor(id, cfg) {
+    this.id = id;
+    this.cfg = cfg;
     this.filtersX = Array.from(
       { length: 21 },
-      () => new OneEuroFilter1D(this.cfg.oneEuroMinCutoff, this.cfg.oneEuroBeta, this.cfg.oneEuroDCutoff),
+      () => new OneEuroFilter1D(cfg.oneEuroMinCutoff, cfg.oneEuroBeta, cfg.oneEuroDCutoff),
     );
     this.filtersY = Array.from(
       { length: 21 },
-      () => new OneEuroFilter1D(this.cfg.oneEuroMinCutoff, this.cfg.oneEuroBeta, this.cfg.oneEuroDCutoff),
+      () => new OneEuroFilter1D(cfg.oneEuroMinCutoff, cfg.oneEuroBeta, cfg.oneEuroDCutoff),
     );
     this.reset();
   }
@@ -231,57 +279,46 @@ export class HandTrackingStabilizer {
       this.filtersX[i].reset();
       this.filtersY[i].reset();
     }
+    this.state = 'lost';
     this.tracking = false;
     this.validStreak = 0;
     this.pinchStreak = 0;
     this.pinching = false;
+    this.pinchStartTs = -Infinity;
+    this.lastPinchTransitionTs = -Infinity;
     this.lastValidTs = -Infinity;
     this.lastFrameTs = -Infinity;
     this.lastLandmarks = null;
+    this.lastRawCenter = null;
     this.lastPalmScale = 0.16;
     this.lastPalmCenter = { x: 0.5, y: 0.5 };
     this.lastConfidence = 0;
     this.lastPinchRatio = 1.0;
-    this.rejectedFrames = 0;
+    this.category = null;
+    this.activity = 0;
+    this.openness = 0;
+    this.centrality = 0;
+    this.clarity = 0;
+    this.score = 0;
+    this.staticDurationMs = 0;
     this.clampedSpikes = 0;
+    this.lastResult = null;
   }
 
-  /**
-   * Procesa el resultado crudo de MediaPipe HandLandmarker (o landmarks directos).
-   * @param {object|null} detection - Resultado de `detectForVideo()` o `{ landmarks, handednesses }`
-   * @param {number} nowMs - Timestamp monotónico en milisegundos
-   * @param {number} aspect - Relación de aspecto videoWidth / videoHeight
-   */
-  process(detection, nowMs, aspect = 4 / 3) {
-    const safeAspect = Number.isFinite(aspect) && aspect > 0.2 ? aspect : (4 / 3);
-    const rawLm = detection && Array.isArray(detection.landmarks) && detection.landmarks.length > 0
-      ? detection.landmarks[0]
-      : null;
-    const handednessScore = (
-      detection &&
-      Array.isArray(detection.handednesses) &&
-      Array.isArray(detection.handednesses[0]) &&
-      detection.handednesses[0][0] &&
-      Number.isFinite(detection.handednesses[0][0].score)
-    ) ? detection.handednesses[0][0].score : 1.0;
+  isLive() {
+    return this.tracking || this.validStreak > 0;
+  }
 
-    if (!rawLm) {
-      return this._handleInvalid(nowMs, 'NO_HAND');
-    }
-
-    const check = validateHandLandmarks(rawLm, {
-      aspect: safeAspect,
-      handednessScore,
-      cfg: this.cfg,
-    });
-    if (!check.valid) {
-      this.rejectedFrames++;
-      return this._handleInvalid(nowMs, check.reason);
-    }
+  updateValid(rawLm, check, category, nowMs, aspect) {
+    const prevRawCenter = this.lastRawCenter;
+    const prevPinchRatio = this.lastPinchRatio;
+    const rawPinchDist = aspectDist(rawLm[4], rawLm[8], aspect);
+    const pinchRatio = rawPinchDist / Math.max(0.04, check.palmScale);
 
     this.validStreak++;
+    this.category = category || this.category;
+
     if (!this.tracking && this.validStreak < this.cfg.acquireFrames) {
-      // Pre-alimentar filtros sin exponer todavía la mano hasta confirmar estabilidad
       const dtPre = Number.isFinite(this.lastFrameTs) ? (nowMs - this.lastFrameTs) / 1000 : (1 / 30);
       this.lastFrameTs = nowMs;
       const preLm = [];
@@ -294,20 +331,29 @@ export class HandTrackingStabilizer {
       }
       this.lastLandmarks = preLm;
       this.lastPalmScale = check.palmScale;
-      return {
+      this.lastPalmCenter = { ...check.palmCenter };
+      this.lastRawCenter = { ...check.palmCenter };
+      this.lastPinchRatio = pinchRatio;
+      this.state = 'acquiring';
+      this.lastResult = {
+        slotId: this.id,
         state: 'acquiring',
         valid: false,
         reason: 'ACQUIRING',
         pinching: false,
         landmarks: null,
-        confidence: handednessScore,
+        confidence: check.handednessScore,
       };
+      return this.lastResult;
     }
 
-    const dt = Number.isFinite(this.lastFrameTs) ? (nowMs - this.lastFrameTs) / 1000 : (1 / 30);
+    const dt = Number.isFinite(this.lastFrameTs)
+      ? Math.max(1 / 240, Math.min(0.25, (nowMs - this.lastFrameTs) / 1000))
+      : (1 / 30);
     this.lastFrameTs = nowMs;
     this.lastValidTs = nowMs;
     this.tracking = true;
+    this.state = 'tracking';
 
     const maxJump = Math.max(0.08, this.lastPalmScale * this.cfg.maxSingleFrameJumpMul);
     const filtered = [];
@@ -317,9 +363,8 @@ export class HandTrackingStabilizer {
       let ry = rawLm[i].y;
       if (this.lastLandmarks && dt < 0.12) {
         const prev = this.lastLandmarks[i];
-        const jump = aspectDist({ x: rx, y: ry }, prev, safeAspect);
+        const jump = aspectDist({ x: rx, y: ry }, prev, aspect);
         if (jump > maxJump) {
-          // Recortar pico atípico de un solo punto (evita dedos disparados a una esquina)
           const clampAlpha = 0.18;
           rx = prev.x + (rx - prev.x) * clampAlpha;
           ry = prev.y + (ry - prev.y) * clampAlpha;
@@ -334,19 +379,18 @@ export class HandTrackingStabilizer {
       });
     }
 
-    const palmLen = aspectDist(filtered[0], filtered[9], safeAspect);
-    const palmWidth = aspectDist(filtered[5], filtered[17], safeAspect);
+    const palmLen = aspectDist(filtered[0], filtered[9], aspect);
+    const palmWidth = aspectDist(filtered[5], filtered[17], aspect);
     const palmScale = Math.max(0.04, palmLen, palmWidth);
-    // Evaluar el ratio de pellizco sobre los landmarks validados (sin retardo de filtro dependiente de distancia)
-    // respaldado por confirmación multi-cuadro (pinchConfirmFrames) e histéresis (0.34 / 0.46).
-    const rawPinchDist = aspectDist(rawLm[4], rawLm[8], safeAspect);
-    const pinchRatio = rawPinchDist / Math.max(0.04, check.palmScale);
 
+    const wasPinching = this.pinching;
     if (!this.pinching) {
       if (pinchRatio < this.cfg.pinchEngageRatio) {
         this.pinchStreak++;
         if (this.pinchStreak >= this.cfg.pinchConfirmFrames) {
           this.pinching = true;
+          this.pinchStartTs = nowMs;
+          if (!wasPinching) this.lastPinchTransitionTs = nowMs;
         }
       } else {
         this.pinchStreak = 0;
@@ -365,18 +409,54 @@ export class HandTrackingStabilizer {
     pcx /= PALM_ANCHOR_INDICES.length;
     pcy /= PALM_ANCHOR_INDICES.length;
 
+    // Métricas de actividad e intención para distinguir la mano de trabajo de una mano pasiva grabando
+    let instantActivity = 0;
+    if (prevRawCenter) {
+      const palmSpeed = aspectDist(check.palmCenter, prevRawCenter, aspect) / (Math.max(0.05, check.palmScale) * dt);
+      const motionAct = clamp01((palmSpeed - 0.38) / 2.4);
+      const pinchSpeed = Math.abs(pinchRatio - prevPinchRatio) / dt;
+      const artAct = clamp01((pinchSpeed - 0.35) / 1.8);
+      instantActivity = Math.max(motionAct, artAct);
+    }
+    const alphaAct = instantActivity > this.activity
+      ? (1 - Math.exp(-dt / 0.14))
+      : (1 - Math.exp(-dt / 1.4));
+    this.activity += (instantActivity - this.activity) * alphaAct;
+    if (instantActivity < 0.06) {
+      this.staticDurationMs += dt * 1000;
+    } else {
+      this.staticDurationMs = 0;
+    }
+
+    this.openness = computeHandOpenness(rawLm, aspect);
+    this.centrality = computeHandCentrality(check.palmCenter, check.palmScale);
+    const areaClarity = clamp01((check.palmAreaNorm - 0.08) / 0.22);
+    this.clarity = clamp01(0.55 * check.handednessScore + 0.45 * areaClarity);
+
+    const pinchBurst = (nowMs - this.lastPinchTransitionTs) <= 450 ? 0.28 : 0;
+    const activePinchBonus = (this.pinching && this.activity > 0.10) ? 0.18 : 0;
+    this.score =
+      0.42 * this.activity +
+      0.24 * this.openness +
+      0.18 * this.clarity +
+      0.16 * this.centrality +
+      pinchBurst +
+      activePinchBonus;
+
     const thumb = filtered[4];
     const index = filtered[8];
     const midX = 1 - (thumb.x + index.x) * 0.5;
     const midY = 1 - (thumb.y + index.y) * 0.5;
 
     this.lastLandmarks = filtered;
+    this.lastRawCenter = { ...check.palmCenter };
     this.lastPalmScale = palmScale;
     this.lastPalmCenter = { x: pcx, y: pcy };
-    this.lastConfidence = handednessScore;
+    this.lastConfidence = check.handednessScore;
     this.lastPinchRatio = pinchRatio;
 
-    return {
+    this.lastResult = {
+      slotId: this.id,
       state: 'tracking',
       valid: true,
       reason: spikeCountThisFrame > 0 ? 'SPIKE_CLAMPED' : 'OK',
@@ -387,19 +467,27 @@ export class HandTrackingStabilizer {
       pinchMirror: { x: midX, y: midY },
       pinchRatio,
       pinching: this.pinching,
-      peace: !this.pinching && detectPeaceGesture(filtered, safeAspect, palmScale),
-      confidence: handednessScore,
+      peace: !this.pinching && detectPeaceGesture(filtered, aspect, palmScale),
+      confidence: check.handednessScore,
       clampedSpikes: spikeCountThisFrame,
+      activity: this.activity,
+      openness: this.openness,
+      centrality: this.centrality,
+      score: this.score,
+      category: this.category,
     };
+    return this.lastResult;
   }
 
-  _handleInvalid(nowMs, reason) {
+  updateMissing(nowMs, reason) {
     this.validStreak = 0;
     this.pinchStreak = 0;
     if (this.tracking && this.lastLandmarks && (nowMs - this.lastValidTs) <= this.cfg.graceMs) {
+      this.state = 'grace';
       const thumb = this.lastLandmarks[4];
       const index = this.lastLandmarks[8];
-      return {
+      this.lastResult = {
+        slotId: this.id,
         state: 'grace',
         valid: true,
         reason,
@@ -413,19 +501,20 @@ export class HandTrackingStabilizer {
         peace: false,
         confidence: this.lastConfidence,
         clampedSpikes: 0,
+        activity: this.activity,
+        openness: this.openness,
+        centrality: this.centrality,
+        score: this.score * 0.85,
+        category: this.category,
       };
+      return this.lastResult;
     }
 
     const wasTracking = this.tracking;
     const wasPinching = this.pinching;
-    this.tracking = false;
-    this.pinching = false;
-    this.lastLandmarks = null;
-    for (let i = 0; i < 21; i++) {
-      this.filtersX[i].reset();
-      this.filtersY[i].reset();
-    }
-    return {
+    this.reset();
+    this.lastResult = {
+      slotId: this.id,
       state: 'lost',
       valid: false,
       reason,
@@ -435,6 +524,260 @@ export class HandTrackingStabilizer {
       pinching: false,
       peace: false,
       confidence: 0,
+    };
+    return this.lastResult;
+  }
+}
+
+/**
+ * Estabilizador temporal multi-mano (hasta 2 manos) con arbitraje inteligente de mano activa.
+ * Evita que una mano pasiva (p. ej. sosteniendo el teléfono para grabar) bloquee a la mano
+ * con la que el usuario está interactuando.
+ */
+export class HandTrackingStabilizer {
+  constructor(opts = {}) {
+    this.cfg = { ...HAND_TRACKING_DEFAULTS, ...opts };
+    this.slots = [new HandSlot(0, this.cfg), new HandSlot(1, this.cfg)];
+    this.reset();
+  }
+
+  reset() {
+    for (const slot of this.slots) slot.reset();
+    this.activeSlotId = null;
+    this.manualLockSlotId = null;
+    this.challengerSlotId = null;
+    this.challengerStreak = 0;
+    this.rejectedFrames = 0;
+  }
+
+  get clampedSpikes() {
+    return this.slots[0].clampedSpikes + this.slots[1].clampedSpikes;
+  }
+
+  /**
+   * Cambia inmediatamente la mano activa hacia la otra mano visible (si hay 2 manos rastreadas)
+   * y fija esa preferencia mientras dicha mano permanezca en cuadro.
+   */
+  swapActiveHand() {
+    const validSlots = this.slots.filter((s) => s.state === 'tracking' || s.state === 'grace');
+    if (validSlots.length < 2) {
+      this.manualLockSlotId = null;
+      return { switched: false, activeSlotId: this.activeSlotId, manualLocked: false };
+    }
+    const other = validSlots.find((s) => s.id !== this.activeSlotId) || validSlots[0];
+    this.activeSlotId = other.id;
+    this.manualLockSlotId = other.id;
+    this.challengerSlotId = null;
+    this.challengerStreak = 0;
+    return { switched: true, activeSlotId: other.id, manualLocked: true };
+  }
+
+  clearManualLock() {
+    this.manualLockSlotId = null;
+    this.challengerSlotId = null;
+    this.challengerStreak = 0;
+  }
+
+  _matchCandidatesToSlots(candidates, aspect) {
+    const assignments = new Map(); // slotIdx -> candidate
+    if (candidates.length === 0) return assignments;
+
+    const cost = (slot, cand) => {
+      if (!slot.isLive()) return 1.5;
+      const dist = aspectDist(slot.lastPalmCenter, cand.check.palmCenter, aspect);
+      const catPen = (slot.category && cand.category && slot.category !== cand.category) ? 0.16 : 0;
+      return dist + catPen;
+    };
+
+    if (candidates.length === 1) {
+      const cand = candidates[0];
+      const liveSlots = this.slots.filter((s) => s.isLive());
+      let bestSlot = null;
+      let bestCost = this.cfg.maxMatchDist;
+      for (const s of liveSlots) {
+        const c = cost(s, cand);
+        if (c < bestCost) {
+          bestCost = c;
+          bestSlot = s;
+        }
+      }
+      if (!bestSlot) {
+        bestSlot = this.slots.find((s) => !s.isLive()) || this.slots[0];
+      }
+      assignments.set(bestSlot.id, cand);
+      return assignments;
+    }
+
+    // 2 candidatos válidos vs 2 slots: emparejamiento óptimo 2×2
+    const c00 = cost(this.slots[0], candidates[0]);
+    const c11 = cost(this.slots[1], candidates[1]);
+    const c01 = cost(this.slots[0], candidates[1]);
+    const c10 = cost(this.slots[1], candidates[0]);
+    if (c00 + c11 <= c01 + c10) {
+      assignments.set(0, candidates[0]);
+      assignments.set(1, candidates[1]);
+    } else {
+      assignments.set(0, candidates[1]);
+      assignments.set(1, candidates[0]);
+    }
+    return assignments;
+  }
+
+  /**
+   * Procesa el resultado crudo de MediaPipe HandLandmarker (soporta 1 o 2 manos simultáneas).
+   * @param {object|null} detection - Resultado de `detectForVideo()` o `{ landmarks, handednesses }`
+   * @param {number} nowMs - Timestamp monotónico en milisegundos
+   * @param {number} aspect - Relación de aspecto videoWidth / videoHeight
+   */
+  process(detection, nowMs, aspect = 4 / 3) {
+    const safeAspect = Number.isFinite(aspect) && aspect > 0.2 ? aspect : (4 / 3);
+    const rawList = detection && Array.isArray(detection.landmarks) ? detection.landmarks : [];
+    const maxCandidates = Math.min(rawList.length, this.slots.length);
+
+    const validCandidates = [];
+    let firstRejectReason = null;
+
+    for (let i = 0; i < maxCandidates; i++) {
+      const rawLm = rawList[i];
+      const handMeta = (
+        detection &&
+        Array.isArray(detection.handednesses) &&
+        Array.isArray(detection.handednesses[i]) &&
+        detection.handednesses[i][0]
+      ) ? detection.handednesses[i][0] : null;
+      const handednessScore = (handMeta && Number.isFinite(handMeta.score)) ? handMeta.score : 1.0;
+      const category = (handMeta && typeof handMeta.categoryName === 'string') ? handMeta.categoryName : null;
+
+      const check = validateHandLandmarks(rawLm, {
+        aspect: safeAspect,
+        handednessScore,
+        cfg: this.cfg,
+      });
+      if (!check.valid) {
+        this.rejectedFrames++;
+        if (!firstRejectReason) firstRejectReason = check.reason;
+      } else {
+        validCandidates.push({ rawLm, check, category });
+      }
+    }
+
+    const assignments = this._matchCandidatesToSlots(validCandidates, safeAspect);
+    const missingReason = firstRejectReason || 'NO_HAND';
+    const slotResults = [];
+    for (const slot of this.slots) {
+      const cand = assignments.get(slot.id);
+      if (cand) {
+        slotResults.push(slot.updateValid(cand.rawLm, cand.check, cand.category, nowMs, safeAspect));
+      } else {
+        slotResults.push(slot.updateMissing(nowMs, missingReason));
+      }
+    }
+
+    const validSlots = this.slots.filter((s) => s.state === 'tracking' || s.state === 'grace');
+    if (this.manualLockSlotId !== null && !validSlots.some((s) => s.id === this.manualLockSlotId)) {
+      this.manualLockSlotId = null;
+    }
+
+    const prevActiveId = this.activeSlotId;
+
+    if (validSlots.length === 0) {
+      const acquiringSlot = this.slots.find((s) => s.state === 'acquiring');
+      if (acquiringSlot) {
+        return {
+          ...acquiringSlot.lastResult,
+          activeSlotId: null,
+          activeHandCount: 0,
+          allHands: [],
+          switchedHand: false,
+          manualLocked: false,
+        };
+      }
+      const prevSlotRes = prevActiveId !== null ? slotResults[prevActiveId] : slotResults[0];
+      this.activeSlotId = null;
+      this.challengerSlotId = null;
+      this.challengerStreak = 0;
+      return {
+        state: 'lost',
+        valid: false,
+        reason: missingReason,
+        wasTracking: Boolean(prevSlotRes && prevSlotRes.wasTracking),
+        wasPinching: Boolean(prevSlotRes && prevSlotRes.wasPinching),
+        landmarks: null,
+        pinching: false,
+        peace: false,
+        confidence: 0,
+        activeSlotId: null,
+        activeHandCount: 0,
+        allHands: [],
+        switchedHand: false,
+        manualLocked: false,
+      };
+    }
+
+    let nextActiveId = prevActiveId;
+    if (validSlots.length === 1) {
+      nextActiveId = validSlots[0].id;
+      this.challengerSlotId = null;
+      this.challengerStreak = 0;
+    } else if (this.manualLockSlotId !== null) {
+      nextActiveId = this.manualLockSlotId;
+      this.challengerSlotId = null;
+      this.challengerStreak = 0;
+    } else if (prevActiveId === null || !validSlots.some((s) => s.id === prevActiveId)) {
+      nextActiveId = validSlots[0].score >= validSlots[1].score ? validSlots[0].id : validSlots[1].id;
+      this.challengerSlotId = null;
+      this.challengerStreak = 0;
+    } else {
+      const activeSlot = this.slots[prevActiveId];
+      const otherSlot = validSlots.find((s) => s.id !== prevActiveId);
+      const activeDragLocked = (
+        activeSlot.pinching &&
+        (activeSlot.activity >= 0.08 || (nowMs - activeSlot.pinchStartTs) < 900) &&
+        activeSlot.staticDurationMs < this.cfg.staticReleaseMs
+      );
+      if (!activeDragLocked && otherSlot.score > activeSlot.score + this.cfg.switchMargin) {
+        if (this.challengerSlotId === otherSlot.id) {
+          this.challengerStreak++;
+        } else {
+          this.challengerSlotId = otherSlot.id;
+          this.challengerStreak = 1;
+        }
+        if (this.challengerStreak >= this.cfg.switchConfirmFrames) {
+          nextActiveId = otherSlot.id;
+          this.challengerSlotId = null;
+          this.challengerStreak = 0;
+        }
+      } else {
+        this.challengerSlotId = null;
+        this.challengerStreak = 0;
+      }
+    }
+
+    this.activeSlotId = nextActiveId;
+    const switchedHand = prevActiveId !== null && prevActiveId !== nextActiveId;
+    const activeRes = this.slots[nextActiveId].lastResult;
+    const allHands = validSlots.map((s) => ({
+      slotId: s.id,
+      active: s.id === nextActiveId,
+      state: s.state,
+      landmarks: s.lastLandmarks,
+      palmCenter: { ...s.lastPalmCenter },
+      palmScale: s.lastPalmScale,
+      pinching: s.pinching,
+      confidence: s.lastConfidence,
+      activity: s.activity,
+      openness: s.openness,
+      score: s.score,
+      category: s.category,
+    }));
+
+    return {
+      ...activeRes,
+      activeSlotId: nextActiveId,
+      activeHandCount: validSlots.length,
+      allHands,
+      switchedHand,
+      manualLocked: this.manualLockSlotId !== null,
     };
   }
 }

@@ -46,6 +46,42 @@ def validate_palm_landmarks(landmarks: list[tuple[float, float]], aspect: float 
     return palm_area >= (palm_scale * palm_scale * 0.08)
 
 
+def score_hand_candidate(landmarks: list[tuple[float, float]], aspect: float = 4.0 / 3.0) -> float:
+    """Puntúa apertura y centralidad de una mano válida (desprioriza manos pasivas al borde)."""
+    wx, wy = landmarks[0]
+    open_sum = 0.0
+    for mcp_idx, tip_idx in ((5, 8), (9, 12), (13, 16), (17, 20)):
+        mx, my = landmarks[mcp_idx]
+        tx, ty = landmarks[tip_idx]
+        mcp_d = max(0.02, math.hypot((wx - mx) * aspect, wy - my))
+        tip_d = math.hypot((wx - tx) * aspect, wy - ty)
+        open_sum += max(0.0, min(1.0, (tip_d / mcp_d - 0.95) / 0.85))
+    openness = open_sum / 4.0
+    cx = sum(landmarks[i][0] for i in (0, 5, 9, 13, 17)) / 5.0
+    cy = sum(landmarks[i][1] for i in (0, 5, 9, 13, 17)) / 5.0
+    radial = math.hypot((cx - 0.5) * 1.45, (cy - 0.5) * 1.45)
+    edge_d = min(cx, 1.0 - cx, cy, 1.0 - cy)
+    centrality = max(0.0, min(1.0, 1.0 - radial * 0.95)) * (max(0.0, min(1.0, (edge_d - 0.02) / 0.12)) * 0.78 + 0.22)
+    return 0.60 * openness + 0.40 * centrality
+
+
+def select_active_hand(
+    hands_list: list[list[tuple[float, float]]],
+    aspect: float = 4.0 / 3.0,
+) -> list[tuple[float, float]] | None:
+    """Evalúa hasta 2 manos detectadas y retorna la mano válida más activa/abierta y centrada."""
+    best_pts: list[tuple[float, float]] | None = None
+    best_score = -1.0
+    for pts in hands_list[:2]:
+        if not validate_palm_landmarks(pts, aspect):
+            continue
+        sc = score_hand_candidate(pts, aspect)
+        if sc > best_score:
+            best_score = sc
+            best_pts = pts
+    return best_pts
+
+
 def detect_pinch_from_landmarks(
     landmarks: list[tuple[float, float]],
     aspect: float = 4.0 / 3.0,
@@ -102,10 +138,10 @@ def main() -> None:
         print(f'[OK] OpenCV {cv2.__version__} + MediaPipe {mp.__version__} listos para cámara fija.')
         return
 
-    hands = mp.solutions.hands.Hands(max_num_hands=1, min_detection_confidence=0.72, min_tracking_confidence=0.68)
+    hands = mp.solutions.hands.Hands(max_num_hands=2, min_detection_confidence=0.64, min_tracking_confidence=0.60)
     cap = cv2.VideoCapture(args.camera)
     cap.set(cv2.CAP_PROP_FPS, 30)
-    print(f'Puente de cámara fija activo -> {args.station} (Ctrl+C para salir)')
+    print(f'Puente de cámara fija activo (2 manos) -> {args.station} (Ctrl+C para salir)')
     try:
         while cap.isOpened():
             ok, frame = cap.read()
@@ -117,8 +153,9 @@ def main() -> None:
             res = hands.process(rgb)
             if not res.multi_hand_landmarks:
                 continue
-            pts = [(lm.x, lm.y) for lm in res.multi_hand_landmarks[0].landmark]
-            if not validate_palm_landmarks(pts, aspect):
+            candidates = [[(lm.x, lm.y) for lm in hl.landmark] for hl in res.multi_hand_landmarks[:2]]
+            pts = select_active_hand(candidates, aspect)
+            if not pts:
                 continue
             gesture = detect_pinch_from_landmarks(pts, aspect)
             body = json.dumps({'hand_gesture': gesture}).encode('utf-8')

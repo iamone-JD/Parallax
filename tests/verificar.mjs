@@ -1738,7 +1738,7 @@ console.log('[PASS] 32. Entrega 2 Robotics Lab Workbench validada (3 ciclos sin 
   const htMod = await import('../CABE_2R_UNC/web/shared/handTracking.js');
 
   // Helper: construye una mano anatómicamente realista centrada en (cx, cy) con tamaño de palma `s`
-  function makeHand(cx = 0.5, cy = 0.6, s = 0.16, { pinch = false, peace = false, aspect = 4 / 3 } = {}) {
+  function makeHand(cx = 0.5, cy = 0.6, s = 0.16, { pinch = false, peace = false, closed = false, aspect = 4 / 3 } = {}) {
     const sx = s / aspect;
     const sy = s;
     const lm = Array.from({ length: 21 }, () => ({ x: cx, y: cy, z: 0 }));
@@ -1769,6 +1769,13 @@ console.log('[PASS] 32. Entrega 2 Robotics Lab Workbench validada (3 ciclos sin 
     lm[19] = { x: cx + sx * 0.48, y: cy - sy * 0.64, z: 0 };
     lm[20] = { x: cx + sx * 0.50, y: cy - sy * 0.82, z: 0 };
 
+    if (closed) {
+      // Dedos curvados hacia la palma (típica mano sosteniendo un teléfono)
+      lm[8] = { x: cx - sx * 0.30, y: cy - sy * 0.18, z: 0 };
+      lm[12] = { x: cx - sx * 0.06, y: cy - sy * 0.22, z: 0 };
+      lm[16] = { x: cx + sx * 0.16, y: cy - sy * 0.16, z: 0 };
+      lm[20] = { x: cx + sx * 0.36, y: cy - sy * 0.08, z: 0 };
+    }
     if (pinch) {
       // Acercar pulgar #4 e índice #8 a ~0.16 * palmScale
       lm[4] = { x: cx - sx * 0.44, y: cy - sy * 0.48, z: 0 };
@@ -1864,15 +1871,95 @@ console.log('[PASS] 32. Entrega 2 Robotics Lab Workbench validada (3 ciclos sin 
   const lostOut = stJit.process({ landmarks: [] }, tMs + 220, 4 / 3);
   if (lostOut.state !== 'lost' || lostOut.valid) throw new Error('Pérdida >130 ms debe transicionar a lost');
 
-  // 5. Gesto ✌️ invariante a escala y verificación de integración en holo.html
+  // 5. Gesto ✌️ invariante a escala
   if (!htMod.detectPeaceGesture(makeHand(0.5, 0.6, 0.10, { peace: true }), 4 / 3)) {
     throw new Error('detectPeaceGesture debe detectar ✌️ incluso con mano alejada');
   }
   if (htMod.detectPeaceGesture(makeHand(0.5, 0.6, 0.22, { peace: false }), 4 / 3)) {
     throw new Error('detectPeaceGesture dio falso positivo con mano abierta');
   }
-  for (const tok of ['HandTrackingStabilizer', 'HAND_TRACKING_DEFAULTS', 'minHandDetectionConfidence', 'camOverlay.width !== camVideo.videoWidth']) {
+
+  // 6. Seguimiento multi-mano (caso real: mano pasiva sosteniendo teléfono + mano activa probando)
+  {
+    const multi = new htMod.HandTrackingStabilizer();
+    // 6a. Si landmarks[0] es inválida/ocluida y landmarks[1] es válida, debe adoptar landmarks[1]
+    const badHand = makeHand(0.12, 0.72, 0.025);
+    const goodHand = makeHand(0.56, 0.58, 0.16);
+    multi.process({ landmarks: [badHand, goodHand], handednesses: [[{ score: 0.9, categoryName: 'Left' }], [{ score: 0.92, categoryName: 'Right' }]] }, 100, 16 / 9);
+    const rFallback = multi.process({ landmarks: [badHand, goodHand], handednesses: [[{ score: 0.9, categoryName: 'Left' }], [{ score: 0.92, categoryName: 'Right' }]] }, 133, 16 / 9);
+    if (!rFallback.valid || Math.abs(rFallback.palmCenter.x - 0.56) > 0.06) {
+      throw new Error(`Debía adoptar landmarks[1] válida cuando landmarks[0] es inválida: ${JSON.stringify(rFallback)}`);
+    }
+
+    // 6b. Mano sosteniendo teléfono entra primero (quieta, borde izquierdo, cerrada y hasta pellizcada estática)
+    // y luego entra la mano de pruebas abierta y en movimiento en el centro -> debe transferir control automáticamente
+    const dual = new htMod.HandTrackingStabilizer();
+    const phoneHand = makeHand(0.14, 0.72, 0.18, { closed: true, pinch: true, aspect: 16 / 9 });
+    let tDual = 0;
+    for (let i = 0; i < 28; i++) {
+      tDual += 33; // ~924 ms quieta (supera staticReleaseMs)
+      dual.process({ landmarks: [phoneHand], handednesses: [[{ score: 0.88, categoryName: 'Left' }]] }, tDual, 16 / 9);
+    }
+    let transferred = false;
+    let lastDual = null;
+    for (let i = 0; i < 12; i++) {
+      tDual += 33;
+      const testHand = makeHand(0.46 + i * 0.02, 0.54 - i * 0.008, 0.16, { closed: false, aspect: 16 / 9 });
+      // Invertimos el orden de los índices a la mitad para validar que el emparejamiento 2x2 no mezcla identidades
+      const pair = i % 2 === 0 ? [phoneHand, testHand] : [testHand, phoneHand];
+      const meta = i % 2 === 0
+        ? [[{ score: 0.88, categoryName: 'Left' }], [{ score: 0.93, categoryName: 'Right' }]]
+        : [[{ score: 0.93, categoryName: 'Right' }], [{ score: 0.88, categoryName: 'Left' }]];
+      lastDual = dual.process({ landmarks: pair, handednesses: meta }, tDual, 16 / 9);
+      if (lastDual.switchedHand) transferred = true;
+    }
+    if (!transferred || !lastDual || lastDual.activeHandCount !== 2 || lastDual.palmCenter.x < 0.42) {
+      throw new Error(`Debía transferir control de la mano pasiva del teléfono a la mano activa: ${JSON.stringify({ transferred, count: lastDual?.activeHandCount, cx: lastDual?.palmCenter?.x })}`);
+    }
+
+    // 6c. Mientras la mano activa pellizca y se mueve, la mano pasiva no puede robarle el control
+    const activeBeforeDrag = lastDual.activeSlotId;
+    for (let i = 0; i < 6; i++) {
+      tDual += 33;
+      const draggingHand = makeHand(0.66 - i * 0.018, 0.46 + i * 0.01, 0.16, { pinch: true, aspect: 16 / 9 });
+      const phoneMovedSlightly = makeHand(0.16 + i * 0.004, 0.70, 0.18, { closed: false, aspect: 16 / 9 });
+      lastDual = dual.process(
+        { landmarks: [phoneMovedSlightly, draggingHand], handednesses: [[{ score: 0.9, categoryName: 'Left' }], [{ score: 0.93, categoryName: 'Right' }]] },
+        tDual,
+        16 / 9,
+      );
+    }
+    if (lastDual.activeSlotId !== activeBeforeDrag || !lastDual.pinching) {
+      throw new Error('Arrastre activo con pellizco no debe ser interrumpido por la mano secundaria');
+    }
+
+    // 6d. Cambio manual 1-clic (swapActiveHand) transfiere a la otra mano y se libera si esa mano sale
+    const sw = dual.swapActiveHand();
+    if (!sw.switched || !sw.manualLocked || sw.activeSlotId === activeBeforeDrag) {
+      throw new Error(`swapActiveHand() debía cambiar a la otra mano: ${JSON.stringify(sw)}`);
+    }
+    tDual += 33;
+    const afterSwap = dual.process(
+      { landmarks: [phoneHand, makeHand(0.55, 0.50, 0.16, { aspect: 16 / 9 })], handednesses: [[{ score: 0.88, categoryName: 'Left' }], [{ score: 0.93, categoryName: 'Right' }]] },
+      tDual,
+      16 / 9,
+    );
+    if (!afterSwap.manualLocked || afterSwap.palmCenter.x > 0.30) {
+      throw new Error(`Tras swapActiveHand() debía fijarse la otra mano: ${JSON.stringify(afterSwap.palmCenter)}`);
+    }
+  }
+
+  for (const tok of [
+    'HandTrackingStabilizer',
+    'HAND_TRACKING_DEFAULTS',
+    'numHands: HAND_TRACKING_DEFAULTS.numHands',
+    'minHandDetectionConfidence',
+    'camOverlay.width !== camVideo.videoWidth',
+    'btn-cam-swap',
+    'swapActiveHand',
+    'hand.allHands',
+  ]) {
     if (!holoHtml.includes(tok)) throw new Error(`Falta integración handTracking (${tok}) en holo.html`);
   }
 }
-console.log('[PASS] 33. Estabilizador y validador anatómico de palma validados (0 puntos extraños, One-Euro, pellizco invariante a escala y gracia)');
+console.log('[PASS] 33. Estabilizador anatómico multi-mano validado (2 manos, arbitraje activo vs teléfono, 0 puntos extraños, One-Euro y pellizco invariante)');
