@@ -382,6 +382,50 @@
         <p class="small" id="val-summary">Mediana: — · Máximo: — (meta ≤ 1,0 cm)</p>
         <pre class="json-mini" id="perception-json"></pre>
       </details>
+
+      <!-- 5. Reconocimiento avanzado: Fiduciales 6-DoF (Opción 1) + Texturas ORB (Opción 2) -->
+      <details id="vision-drawer">
+        <summary>5. Fiduciales 6-DoF (Opción 1) y Texturas ORB (Opción 2)</summary>
+        <div class="inline-fields">
+          <label class="f">Modo de reconocimiento
+            <select id="sel-vision-mode">
+              <option value="hsv" selected>Solo Ficha HSV (PV-00.4)</option>
+              <option value="fiducial">Fiduciales 6-DoF (ParallaxTag)</option>
+              <option value="texture">Texturas / Láminas (ORB)</option>
+              <option value="combined">Combinado (HSV + Fiducial + Textura)</option>
+            </select>
+          </label>
+          <label class="f">Tamaño físico marcador (mm)
+            <input id="in-tag-mm" type="number" min="20" max="200" step="5" value="60">
+          </label>
+        </div>
+        <div class="btns">
+          <button type="button" id="btn-dl-tags" class="btn-accent">🖨️ Hoja marcadores (SVG)</button>
+          <button type="button" id="btn-demo-tag" aria-pressed="false">🧪 Marcador demo</button>
+          <button type="button" id="btn-open-detected-lab" disabled>↗ Abrir lab detectado</button>
+        </div>
+        <p class="small" id="fiducial-status">Fiduciales: en espera (imprime IDs #0–#3 o activa Marcador demo).</p>
+
+        <div class="inline-fields" style="margin-top:10px">
+          <label class="f">Nombre de textura a capturar
+            <input id="in-tex-label" type="text" maxlength="48" value="Lámina Laboratorio" placeholder="Ej. PCB Switch">
+          </label>
+          <label class="f">Laboratorio asociado
+            <select id="sel-tex-lab">
+              <option value="">Ninguno</option>
+              <option value="network">Red PBR</option>
+              <option value="atom">Átomo</option>
+              <option value="arm">Brazo 2R</option>
+            </select>
+          </label>
+        </div>
+        <div class="btns">
+          <button type="button" id="btn-cap-tex" class="btn-accent">📸 Capturar textura (centro)</button>
+          <button type="button" id="btn-clear-tex">Limpiar texturas</button>
+        </div>
+        <p class="small" id="texture-status">Texturas ORB: 0 registradas. Apunta a una lámina/objeto con contraste y pulsa Capturar.</p>
+        <div class="btns" id="tex-list"></div>
+      </details>
     </div>
   </div>
 
@@ -389,6 +433,12 @@
     import { fk, solveIKGeneral } from './shared/kinematics.js';
     import { computeHomography, applyHomography, invertHomography, evaluateCalibration, pointInQuad } from './mediated/homography.js';
     import { COLOR_PRESETS, sampleColorAt, detectTokenHSV } from './mediated/hsv.js';
+    import {
+      detectFiducials,
+      buildPrintableFiducialSheetSvg,
+      renderSyntheticFiducialFrame,
+    } from './mediated/fiducials.js';
+    import { TextureLibrary } from './mediated/textureMatcher.js';
 
     const stageBox = document.querySelector('.stage-box');
     const video = document.getElementById('cam-video');
@@ -440,6 +490,114 @@
     let smoothCm = null;       // null hasta tener primera detección o toque válido (NUNCA (0,0) por defecto)
     let lastValidCm = { x: 20, y: 20 }; // posición mantenida visualmente cuando hay pérdida sin volver a origen
     let lastPerception = null;
+
+    // Reconocimiento avanzado: Fiduciales 6-DoF (Opción 1) y Texturas ORB (Opción 2)
+    let visionMode = 'hsv'; // 'hsv' | 'fiducial' | 'texture' | 'combined'
+    let demoTagId = -1;     // -1 inactivo, 0..3 muestra marcador sintético sobre el canvas sin impresora
+    let lastFiducials = [];
+    let lastTextureMatch = null;
+    let lastDetectedLab = null;
+    let lastVisionCheckAt = 0;
+    let lastVisionPostAt = 0;
+    const textureLib = new TextureLibrary({ minTemplateKeypoints: 12, minInliers: 8 });
+    const demoCanvas = document.createElement('canvas');
+    demoCanvas.width = 320;
+    demoCanvas.height = 180;
+    const demoCtx = demoCanvas.getContext('2d');
+    const fiducialStatusEl = document.getElementById('fiducial-status');
+    const textureStatusEl = document.getElementById('texture-status');
+    const texListEl = document.getElementById('tex-list');
+    const btnOpenDetectedLab = document.getElementById('btn-open-detected-lab');
+
+    function renderTextureChips() {
+      const list = textureLib.listTemplates();
+      const frag = document.createDocumentFragment();
+      for (const t of list) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = `${t.label} (${t.keypointCount} pts) ✕`;
+        b.title = 'Eliminar textura registrada';
+        b.onclick = () => {
+          textureLib.removeTemplate(t.id);
+          renderTextureChips();
+          textureStatusEl.textContent = `Texturas ORB: ${textureLib.listTemplates().length} registradas.`;
+        };
+        frag.appendChild(b);
+      }
+      texListEl.replaceChildren(frag);
+    }
+
+    function maybePublishVisionToStation(ev) {
+      const now = performance.now();
+      if (now - lastVisionPostAt < 450) return;
+      lastVisionPostAt = now;
+      fetch('/api/vision/event', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(ev),
+      }).catch(() => {});
+    }
+
+    function drawVisionOverlays() {
+      // 1. Cuadriláteros y pose 6-DoF de marcadores fiduciales (Opción 1)
+      if (lastFiducials.length > 0) {
+        ctx.save();
+        for (const det of lastFiducials) {
+          const pts = det.cornersPx;
+          ctx.strokeStyle = '#00e5ff';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+          ctx.closePath();
+          ctx.stroke();
+
+          // Esquina superior izquierda (referencia de orientación 0°)
+          ctx.fillStyle = '#34d399';
+          ctx.beginPath();
+          ctx.arc(pts[0][0], pts[0][1], 5.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          const distTxt = det.pose ? ` · Z=${det.pose.distanceCm}cm` : '';
+          const tagTxt = `TAG #${det.id} ${det.label}${distTxt}`;
+          ctx.font = '700 12px ui-monospace, monospace';
+          const tw = ctx.measureText(tagTxt).width + 12;
+          const lx = Math.max(8, Math.min(canvas.width - tw - 8, pts[0][0]));
+          const ly = Math.max(22, pts[0][1] - 10);
+          ctx.fillStyle = 'rgba(4, 11, 20, 0.86)';
+          ctx.fillRect(lx, ly - 15, tw, 20);
+          ctx.fillStyle = '#00e5ff';
+          ctx.fillText(tagTxt, lx + 6, ly - 1);
+        }
+        ctx.restore();
+      }
+
+      // 2. Cuadrilátero proyectado de textura ORB reconocida (Opción 2)
+      if (lastTextureMatch && lastTextureMatch.matched && lastTextureMatch.cornersPx) {
+        const pts = lastTextureMatch.cornersPx;
+        ctx.save();
+        ctx.strokeStyle = '#ffb020';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([8, 4]);
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const lbl = `TEXTURA: ${lastTextureMatch.label} (${Math.round(lastTextureMatch.confidence * 100)}% · ${lastTextureMatch.inliers} inliers)`;
+        ctx.font = '700 12px ui-monospace, monospace';
+        const tw = ctx.measureText(lbl).width + 12;
+        const lx = Math.max(8, Math.min(canvas.width - tw - 8, lastTextureMatch.centerPx[0] - tw / 2));
+        const ly = Math.max(24, Math.min(canvas.height - 12, lastTextureMatch.centerPx[1]));
+        ctx.fillStyle = 'rgba(11, 13, 16, 0.88)';
+        ctx.fillRect(lx, ly - 15, tw, 20);
+        ctx.fillStyle = '#ffb020';
+        ctx.fillText(lbl, lx + 6, ly - 1);
+        ctx.restore();
+      }
+    }
 
     // Validación de 5 puntos independientes (Sección 12)
     const VAL_TARGETS = [
@@ -806,6 +964,8 @@
       }
       if (camStream && video.readyState >= 2) {
         targetCtx.drawImage(video, 0, 0, w, h);
+      } else if (demoTagId >= 0) {
+        targetCtx.drawImage(demoCanvas, 0, 0, w, h);
       } else {
         targetCtx.fillStyle = '#071525';
         targetCtx.fillRect(0, 0, w, h);
@@ -826,24 +986,105 @@
       const ch = canvas.height;
 
       // 1. Analizar cuadro ORIGINAL antes de aplicar filtros DR (~15-20 FPS para fluidez en móvil)
-      if (camStream && video.readyState >= 2 && !manualMode && (now - lastAnalysisAt) >= 50) {
+      const hasLiveFrame = (camStream && video.readyState >= 2) || demoTagId >= 0;
+      if (hasLiveFrame && !manualMode && (now - lastAnalysisAt) >= 50) {
         lastAnalysisAt = now;
         const t0 = performance.now();
         drawVideoToContext(actx, analysisCanvas.width, analysisCanvas.height);
         const img = actx.getImageData(0, 0, analysisCanvas.width, analysisCanvas.height);
 
-        const scaleX = analysisCanvas.width / cw;
-        const scaleY = analysisCanvas.height / ch;
-        const roiQuad = calPixels.length === 4
-          ? calPixels.map(([px, py]) => [px * scaleX, py * scaleY])
-          : null;
+        const runHsv = visionMode === 'hsv' || visionMode === 'combined';
+        const runFiducial = visionMode === 'fiducial' || visionMode === 'combined';
+        const runTexture = visionMode === 'texture' || visionMode === 'combined';
 
-        const det = detectTokenHSV(img, {
-          ...hsvCfg,
-          origWidth: cw,
-          origHeight: ch,
-          roiFn: roiQuad ? (x, y) => pointInQuad(x, y, roiQuad) : null,
-        });
+        let det = { state: 'lost', center_px: null };
+        if (runHsv && camStream && video.readyState >= 2) {
+          const scaleX = analysisCanvas.width / cw;
+          const scaleY = analysisCanvas.height / ch;
+          const roiQuad = calPixels.length === 4
+            ? calPixels.map(([px, py]) => [px * scaleX, py * scaleY])
+            : null;
+          det = detectTokenHSV(img, {
+            ...hsvCfg,
+            origWidth: cw,
+            origHeight: ch,
+            roiFn: roiQuad ? (x, y) => pointInQuad(x, y, roiQuad) : null,
+          });
+        }
+
+        // Análisis de Fiduciales 6-DoF (Opción 1) y Texturas ORB (Opción 2) a tasa controlada (~10 Hz)
+        if ((runFiducial || runTexture) && (now - lastVisionCheckAt) >= 95) {
+          lastVisionCheckAt = now;
+          if (runFiducial) {
+            const tagMm = Math.max(20, Math.min(200, Number(document.getElementById('in-tag-mm').value) || 60));
+            lastFiducials = detectFiducials(img, {
+              origWidth: cw,
+              origHeight: ch,
+              markerSizeM: tagMm / 1000,
+            });
+            if (lastFiducials.length > 0) {
+              const top = lastFiducials[0];
+              const p = top.pose;
+              fiducialStatusEl.textContent = p
+                ? `Detectado TAG #${top.id} (${top.label}) · Z=${p.distanceCm} cm · yaw=${p.yawDeg}° pitch=${p.pitchDeg}° roll=${p.rollDeg}°`
+                : `Detectado TAG #${top.id} (${top.label}) · conf ${Math.round(top.confidence * 100)}%`;
+              if (top.lab) {
+                lastDetectedLab = top.lab;
+                btnOpenDetectedLab.disabled = false;
+                btnOpenDetectedLab.textContent = `↗ Abrir ${top.lab.toUpperCase()} (TAG #${top.id})`;
+              }
+              if (visionMode === 'fiducial') {
+                det = { state: 'tracked', center_px: top.centerPx };
+              }
+              maybePublishVisionToStation({
+                schema: 'parallax.vision.v1',
+                source: 'browser-fiducial',
+                kind: 'fiducial',
+                id: top.tagKey,
+                label: top.label,
+                lab: top.lab,
+                confidence: top.confidence,
+                cornersPx: top.cornersPx,
+                pose: p || undefined,
+              });
+            } else {
+              fiducialStatusEl.textContent = 'Fiduciales: buscando ParallaxTag #0–#7…';
+            }
+          } else {
+            lastFiducials = [];
+          }
+
+          if (runTexture && textureLib.listTemplates().length > 0) {
+            lastTextureMatch = textureLib.matchFrame(img, { origWidth: cw, origHeight: ch });
+            if (lastTextureMatch.matched) {
+              textureStatusEl.textContent = `Reconocida "${lastTextureMatch.label}" · ${lastTextureMatch.inliers} inliers (${Math.round(lastTextureMatch.confidence * 100)}%) · ${lastTextureMatch.processingMs} ms`;
+              if (lastTextureMatch.lab) {
+                lastDetectedLab = lastTextureMatch.lab;
+                btnOpenDetectedLab.disabled = false;
+                btnOpenDetectedLab.textContent = `↗ Abrir ${lastTextureMatch.lab.toUpperCase()} (${lastTextureMatch.label})`;
+              }
+              if (visionMode === 'texture') {
+                det = { state: 'tracked', center_px: lastTextureMatch.centerPx };
+              }
+              maybePublishVisionToStation({
+                schema: 'parallax.vision.v1',
+                source: 'browser-texture',
+                kind: 'texture',
+                id: lastTextureMatch.templateId,
+                label: lastTextureMatch.label,
+                lab: lastTextureMatch.lab || undefined,
+                confidence: lastTextureMatch.confidence,
+                inliers: lastTextureMatch.inliers,
+                cornersPx: lastTextureMatch.cornersPx,
+              });
+            } else {
+              textureStatusEl.textContent = `Texturas ORB: sin coincidencia (${lastTextureMatch.keypointCount} pts en cuadro · ${lastTextureMatch.processingMs} ms).`;
+            }
+          } else if (!runTexture) {
+            lastTextureMatch = null;
+          }
+        }
+
         lastProcMs = Math.round((performance.now() - t0) * 10) / 10;
         frameId++;
 
@@ -961,6 +1202,7 @@
         ctx.restore();
       } else {
         drawBoardOverlay();
+        drawVisionOverlays();
       }
     }
 
@@ -1123,6 +1365,85 @@
         syncLen(a, c);
       };
     });
+
+    // --- Controles de Fiduciales (Opción 1) y Texturas ORB (Opción 2) ---
+    document.getElementById('sel-vision-mode').onchange = (e) => {
+      visionMode = e.target.value;
+      if (visionMode === 'hsv') {
+        lastFiducials = [];
+        lastTextureMatch = null;
+      }
+    };
+    document.getElementById('btn-dl-tags').onclick = () => {
+      const tagMm = Math.max(20, Math.min(200, Number(document.getElementById('in-tag-mm').value) || 60));
+      const svgText = buildPrintableFiducialSheetSvg([0, 1, 2, 3], { cellMm: tagMm / 6 });
+      const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `parallax_fiduciales_${tagMm}mm.svg`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    };
+    document.getElementById('btn-demo-tag').onclick = () => {
+      const btn = document.getElementById('btn-demo-tag');
+      demoTagId = demoTagId >= 3 ? -1 : (demoTagId + 1);
+      if (demoTagId >= 0) {
+        const syn = renderSyntheticFiducialFrame(320, 180, demoTagId, [[110, 42], [212, 46], [206, 144], [104, 138]], { noiseAmp: 4 });
+        const imgData = new ImageData(syn.data, syn.width, syn.height);
+        demoCtx.putImageData(imgData, 0, 0);
+        if (visionMode === 'hsv') {
+          visionMode = 'fiducial';
+          document.getElementById('sel-vision-mode').value = 'fiducial';
+        }
+        if (!H) quickCalibrate();
+        btn.setAttribute('aria-pressed', 'true');
+        btn.textContent = `🧪 Demo TAG #${demoTagId} (siguiente)`;
+      } else {
+        lastFiducials = [];
+        btn.setAttribute('aria-pressed', 'false');
+        btn.textContent = '🧪 Marcador demo';
+      }
+    };
+    btnOpenDetectedLab.onclick = () => {
+      if (!lastDetectedLab || !['arm', 'atom', 'network'].includes(lastDetectedLab)) return;
+      window.location.href = `holo.html?lab=${encodeURIComponent(lastDetectedLab)}&view=workbench`;
+    };
+    document.getElementById('btn-cap-tex').onclick = () => {
+      if (!((camStream && video.readyState >= 2) || demoTagId >= 0)) {
+        textureStatusEl.textContent = 'Inicia la cámara (o Marcador demo) antes de capturar una textura.';
+        return;
+      }
+      drawVideoToContext(actx, analysisCanvas.width, analysisCanvas.height);
+      const cropW = Math.round(analysisCanvas.width * 0.56);
+      const cropH = Math.round(analysisCanvas.height * 0.64);
+      const cropX = Math.round((analysisCanvas.width - cropW) * 0.5);
+      const cropY = Math.round((analysisCanvas.height - cropH) * 0.5);
+      const patch = actx.getImageData(cropX, cropY, cropW, cropH);
+      const label = (document.getElementById('in-tex-label').value || 'Textura').trim();
+      const lab = document.getElementById('sel-tex-lab').value || null;
+      const res = textureLib.registerTemplate({
+        id: `tex-${Date.now().toString(36)}`,
+        label,
+        lab,
+        imageData: patch,
+      });
+      if (!res.ok) {
+        textureStatusEl.textContent = res.message || 'No se pudo registrar la textura (pocos detalles).';
+        return;
+      }
+      if (visionMode === 'hsv') {
+        visionMode = 'texture';
+        document.getElementById('sel-vision-mode').value = 'texture';
+      }
+      renderTextureChips();
+      textureStatusEl.textContent = `Textura "${res.label}" registrada (${res.keypointCount} puntos FAST/BRIEF). Muévela frente a la cámara.`;
+    };
+    document.getElementById('btn-clear-tex').onclick = () => {
+      textureLib.clear();
+      lastTextureMatch = null;
+      renderTextureChips();
+      textureStatusEl.textContent = 'Texturas ORB: 0 registradas.';
+    };
 
     window.addEventListener('pagehide', () => { stopCamera(); if (rafId) cancelAnimationFrame(rafId); });
     window.addEventListener('beforeunload', () => { stopCamera(); if (rafId) cancelAnimationFrame(rafId); });

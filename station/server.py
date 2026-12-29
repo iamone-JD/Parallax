@@ -31,6 +31,7 @@ if _ROOT not in sys.path:
 
 from station.protocol import (
     ClassroomHub,
+    MAX_VISION_PAYLOAD_BYTES,
     MAX_WORKBENCH_PAYLOAD_BYTES,
     _validate_json_tree,
     is_valid_session_id,
@@ -245,6 +246,10 @@ class ParallaxMasterServer:
                     self._send_json(200, status)
                     return
 
+                if parsed.path == '/api/vision/latest':
+                    self._send_json(200, server_ref.hub.get_latest_vision())
+                    return
+
                 if parsed.path == '/api/workbench/snapshot':
                     qs = parse_qs(parsed.query)
                     req_session = (qs.get('session') or [None])[0]
@@ -371,6 +376,29 @@ class ParallaxMasterServer:
                         return
                     token = self.headers.get('X-Parallax-Teacher-Token')
                     code, resp = server_ref.hub.commit_workbench(payload, token)
+                    self._send_json(code, resp)
+                    return
+
+                if parsed.path == '/api/vision/event':
+                    ctype = (self.headers.get('Content-Type') or '').lower()
+                    if 'application/json' not in ctype:
+                        self._send_json(415, {'ok': False, 'error': 'json_content_type_required'})
+                        return
+                    provided = self.headers.get('X-Parallax-Teacher-Token')
+                    peer_ip = self.client_address[0] if self.client_address else ''
+                    is_local_bridge = peer_ip in ('127.0.0.1', '::1') and self._is_loopback_host_header()
+                    if not (is_local_bridge or server_ref.hub.verify_teacher_token(provided)):
+                        self._send_json(403, {'ok': False, 'error': 'unauthorized_vision_sender'})
+                        return
+                    raw = self._read_body(MAX_VISION_PAYLOAD_BYTES)
+                    if raw is None:
+                        self._send_json(400, {'ok': False, 'error': 'invalid_body_or_too_large'})
+                        return
+                    payload = self._parse_strict_json(raw)
+                    if payload is None:
+                        self._send_json(400, {'ok': False, 'error': 'invalid_json'})
+                        return
+                    code, resp = server_ref.hub.ingest_vision(payload)
                     self._send_json(code, resp)
                     return
 

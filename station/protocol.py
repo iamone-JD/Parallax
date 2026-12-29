@@ -37,6 +37,10 @@ MAX_B2_VIDEO_CLIENTS = 4
 
 WORKBENCH_CLASSROOM_SCHEMA = 'parallax.workbench.classroom.v1'
 WORKBENCH_RESOURCE_VERSION = 'v2.6'
+VISION_EVENT_SCHEMA = 'parallax.vision.v1'
+VALID_VISION_KINDS = ('fiducial', 'texture', 'object')
+VALID_VISION_SOURCES = ('station-opencv', 'browser-fiducial', 'browser-texture')
+MAX_VISION_PAYLOAD_BYTES = 8 * 1024
 VALID_WORKBENCH_LABS = ('arm', 'atom', 'network')
 VALID_WORKBENCH_TYPES = ('snapshot', 'delta')
 MAX_WORKBENCH_HISTORY = 64
@@ -123,6 +127,49 @@ def sanitize_session_id(raw: str | None, fallback: str = 'aula-demo-01') -> str:
     if is_valid_session_id(raw):
         return raw  # type: ignore[return-value]
     return fallback
+
+
+def validate_vision_event(data: Any) -> tuple[bool, str]:
+    """Valida estrictamente un evento de detección de texturas/fiduciales (`parallax.vision.v1`)."""
+    if not isinstance(data, dict):
+        return False, 'expected_object'
+    if data.get('schema') != VISION_EVENT_SCHEMA:
+        return False, 'invalid_schema'
+    if data.get('source') not in VALID_VISION_SOURCES:
+        return False, 'invalid_source'
+    if data.get('kind') not in VALID_VISION_KINDS:
+        return False, 'invalid_kind'
+    ev_id = data.get('id')
+    if not isinstance(ev_id, str) or not _ID_RE.match(ev_id) or '..' in ev_id:
+        return False, 'invalid_id'
+    label = data.get('label')
+    if not isinstance(label, str) or not label.strip() or len(label) > 96 or _CTRL_CHARS_RE.search(label):
+        return False, 'invalid_label'
+    if _UNSAFE_URI_RE.match(label.strip()):
+        return False, 'unsafe_label'
+    lab = data.get('lab')
+    if lab is not None and lab not in VALID_WORKBENCH_LABS:
+        return False, 'invalid_lab'
+    conf = data.get('confidence')
+    if isinstance(conf, bool) or not isinstance(conf, (int, float)) or not math.isfinite(conf) or not (0.0 <= float(conf) <= 1.0):
+        return False, 'invalid_confidence'
+    inliers = data.get('inliers')
+    if inliers is not None and (isinstance(inliers, bool) or not isinstance(inliers, int) or inliers < 0 or inliers > 10000):
+        return False, 'invalid_inliers'
+    corners = data.get('cornersPx')
+    if corners is not None:
+        if not isinstance(corners, list) or len(corners) != 4:
+            return False, 'invalid_corners'
+        for pt in corners:
+            if not isinstance(pt, list) or len(pt) != 2:
+                return False, 'invalid_corner_point'
+            if any(isinstance(c, bool) or not isinstance(c, (int, float)) or not math.isfinite(c) for c in pt):
+                return False, 'non_finite_corner'
+    if not _validate_json_tree(data):
+        return False, 'invalid_json_tree'
+    if len(json.dumps(data, ensure_ascii=False).encode('utf-8')) > MAX_VISION_PAYLOAD_BYTES:
+        return False, 'payload_too_large'
+    return True, 'ok'
 
 
 def sanitize_client_id(raw: str | None) -> str:
@@ -377,6 +424,11 @@ class ClassroomHub:
         self.wb_dropped_events: int = 0
         self.wb_resync_snapshots: int = 0
 
+        # Telemetría de visión (Opción 4: OpenCV / fiduciales / texturas -> SSE)
+        self.latest_vision: dict[str, Any] | None = None
+        self.vision_history: deque[dict[str, Any]] = deque(maxlen=24)
+        self.vision_events_total: int = 0
+
     def verify_teacher_token(self, token: str | None) -> bool:
         if not isinstance(token, str) or not token:
             return False
@@ -616,6 +668,32 @@ class ClassroomHub:
             for sub in subs:
                 self._enqueue(sub, msg)
 
+    def ingest_vision(self, event: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        """Valida, almacena y difunde por SSE una detección de fiducial o textura (`parallax.vision.v1`)."""
+        ok, reason = validate_vision_event(event)
+        if not ok:
+            return 400, {'ok': False, 'error': reason}
+        enriched = json.loads(json.dumps(event))
+        enriched['ts'] = round(time.time(), 3)
+        with self._lock:
+            self.latest_vision = enriched
+            self.vision_history.append(enriched)
+            self.vision_events_total += 1
+            subs = list(self.subscribers.values())
+        msg = {'type': 'vision', 'payload': enriched}
+        for sub in subs:
+            self._enqueue(sub, msg)
+        return 200, {'ok': True, 'event': enriched}
+
+    def get_latest_vision(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                'schema': VISION_EVENT_SCHEMA,
+                'totalEvents': self.vision_events_total,
+                'latest': json.loads(json.dumps(self.latest_vision)) if self.latest_vision else None,
+                'recent': list(self.vision_history)[-8:],
+            }
+
     def record_frame_sent(self, byte_count: int) -> int:
         with self._lock:
             self.frame_seq += 1
@@ -667,6 +745,16 @@ class ClassroomHub:
                     'lastMessageBytes': self.wb_last_msg_bytes,
                     'droppedClientEvents': self.wb_dropped_events,
                     'resyncSnapshotsSent': self.wb_resync_snapshots,
+                },
+                'vision': {
+                    'schema': VISION_EVENT_SCHEMA,
+                    'eventsTotal': self.vision_events_total,
+                    'latest': {
+                        'id': self.latest_vision['id'],
+                        'label': self.latest_vision['label'],
+                        'kind': self.latest_vision['kind'],
+                        'confidence': self.latest_vision['confidence'],
+                    } if self.latest_vision else None,
                 },
                 'imu_devices': len(self.latest_imu),
                 'imu_hz': imu_hz,

@@ -2233,3 +2233,120 @@ console.log('[PASS] 34. Entrega 3 Aula Workbench HTTP/SSE validada (2 clientes, 
   if (swEmpty.switched) throw new Error('swapActiveHand sin manos no debe reportar switched=true');
 }
 console.log('[PASS] 35. Auditoría adversaria validada (control chars, coalescencia de huecos, foco sin cortar tráfico, workbench_ack y fuzzing multi-mano)');
+
+// 36. Opción 1 — Fiduciales 4x4 (ParallaxTag) + Pose 6-DoF + Hoja SVG imprimible (web/mediated/fiducials.js)
+{
+  const fidMod = await import('../CABE_2R_UNC/web/mediated/fiducials.js');
+
+  // 1. Verificar distancia de Hamming >= 4 entre los 8 tags y sus 4 rotaciones (32 estados)
+  const states = [];
+  for (const tag of fidMod.PARALLAX_TAGS) {
+    let cur = tag.code;
+    for (let r = 0; r < 4; r++) {
+      states.push({ id: tag.id, r, code: cur });
+      cur = fidMod.rotateCode90CW(cur);
+    }
+  }
+  for (let i = 0; i < states.length; i++) {
+    for (let j = i + 1; j < states.length; j++) {
+      const d = fidMod.hamming16(states[i].code, states[j].code);
+      if (d < 4) {
+        throw new Error(`Diccionario fiducial con Hamming < 4 entre (${states[i].id},${states[i].r}) y (${states[j].id},${states[j].r}): d=${d}`);
+      }
+    }
+  }
+  // Corrección de 1 bit
+  const corrupted = fidMod.PARALLAX_TAGS[2].code ^ (1 << 7);
+  const dec1 = fidMod.decodeFiducialBits(corrupted, 1);
+  if (!dec1 || dec1.tag.id !== 2 || dec1.hamming !== 1) {
+    throw new Error(`Corrección de 1 bit falló: ${JSON.stringify(dec1)}`);
+  }
+
+  // 2. Detección sintética frontal (Z=50 cm exacto), rotada 90° y en perspectiva con ruido
+  const q0 = [[285.44, 145.44], [354.56, 145.44], [354.56, 214.56], [285.44, 214.56]];
+  const d0 = fidMod.detectFiducials(fidMod.renderSyntheticFiducialFrame(640, 360, 2, q0, { noiseAmp: 6 }), { markerSizeM: 0.06 });
+  if (d0.length !== 1 || d0[0].id !== 2 || !d0[0].pose || Math.abs(d0[0].pose.distanceCm - 50.0) > 1.2 || Math.abs(d0[0].pose.rollDeg) > 3) {
+    throw new Error(`Detección fiducial frontal / 6-DoF inesperada: ${JSON.stringify(d0)}`);
+  }
+
+  const q90 = [q0[1], q0[2], q0[3], q0[0]];
+  const d90 = fidMod.detectFiducials(fidMod.renderSyntheticFiducialFrame(640, 360, 2, q90, { noiseAmp: 4 }), { markerSizeM: 0.06 });
+  if (d90.length !== 1 || d90[0].id !== 2 || d90[0].rotationDeg !== 90 || Math.abs(d90[0].pose.rollDeg - 90) > 3) {
+    throw new Error(`Detección fiducial rotada 90° inesperada: ${JSON.stringify(d90)}`);
+  }
+
+  const qp = [[220, 90], [390, 108], [415, 275], [195, 260]];
+  const dp = fidMod.detectFiducials(fidMod.renderSyntheticFiducialFrame(640, 360, 1, qp, { noiseAmp: 8 }), { markerSizeM: 0.06 });
+  if (dp.length !== 1 || dp[0].id !== 1 || dp[0].lab !== 'atom' || !dp[0].pose || !(dp[0].pose.distanceCm > 10 && dp[0].pose.distanceCm < 40)) {
+    throw new Error(`Detección fiducial en perspectiva inesperada: ${JSON.stringify(dp)}`);
+  }
+
+  // Cuadro vacío -> 0 falsos positivos
+  const emptyFrame = { width: 160, height: 120, data: new Uint8ClampedArray(160 * 120 * 4).fill(200) };
+  if (fidMod.detectFiducials(emptyFrame).length !== 0) {
+    throw new Error('Cuadro uniforme no debe producir falsos positivos fiduciales');
+  }
+
+  // Hoja SVG imprimible válida
+  const svgSheet = fidMod.buildPrintableFiducialSheetSvg([0, 1, 2, 3], { cellMm: 10 });
+  if (!svgSheet.includes('<svg') || !svgSheet.includes('ID #2') || !svgSheet.includes('60x60 mm')) {
+    throw new Error('Hoja SVG imprimible de fiduciales incompleta');
+  }
+}
+console.log('[PASS] 36. Opción 1 — Fiduciales 4×4 ParallaxTag validados (Hamming >= 4, 1-bit ECC, 6-DoF Z=50cm±1cm, 90°/perspectiva y SVG)');
+
+// 37. Opción 2 — Reconocimiento de texturas FAST-9 / BRIEF-128 + RANSAC (web/mediated/textureMatcher.js + integración UI)
+{
+  const texMod = await import('../CABE_2R_UNC/web/mediated/textureMatcher.js');
+  const lib = new texMod.TextureLibrary();
+  const cardPcb = texMod.renderSyntheticTextureCard(140, 110, 42);
+  const cardAtom = texMod.renderSyntheticTextureCard(140, 110, 999);
+
+  // Rechaza superficie lisa sin textura
+  const blank = { width: 120, height: 90, data: new Uint8ClampedArray(120 * 90 * 4).fill(180) };
+  const badReg = lib.registerTemplate({ id: 'blank', label: 'Mesa lisa', imageData: blank });
+  if (badReg.ok || badReg.reason !== 'LOW_TEXTURE_DETAIL') {
+    throw new Error(`Superficie lisa debía rechazarse: ${JSON.stringify(badReg)}`);
+  }
+
+  // Registrar textura PCB y emparejar bajo perspectiva + cambio de brillo
+  const okReg = lib.registerTemplate({ id: 'pcb-sw', label: 'PCB Switch', lab: 'network', imageData: cardPcb });
+  if (!okReg.ok || okReg.keypointCount < 20) {
+    throw new Error(`Registro de textura PCB falló: ${JSON.stringify(okReg)}`);
+  }
+  const fPersp = texMod.warpImageIntoFrame(cardPcb, 320, 180, [[90, 32], [234, 38], [228, 146], [84, 140]], { brightnessGain: 0.82, brightnessOffset: -10 });
+  const mPersp = lib.matchFrame(fPersp);
+  if (!mPersp.matched || mPersp.templateId !== 'pcb-sw' || mPersp.inliers < 10) {
+    throw new Error(`Emparejamiento de textura en perspectiva/oscuridad falló: ${JSON.stringify(mPersp)}`);
+  }
+
+  // Emparejar bajo rotación 22° + escala 0.85x
+  const cx = 165, cy = 92, ang = (22 * Math.PI) / 180, sc = 0.85;
+  const rotPt = (x, y) => [cx + (x * Math.cos(ang) - y * Math.sin(ang)) * sc, cy + (x * Math.sin(ang) + y * Math.cos(ang)) * sc];
+  const fRot = texMod.warpImageIntoFrame(cardPcb, 320, 180, [rotPt(-70, -55), rotPt(70, -55), rotPt(70, 55), rotPt(-70, 55)]);
+  const mRot = lib.matchFrame(fRot);
+  if (!mRot.matched || mRot.templateId !== 'pcb-sw' || mRot.inliers < 8) {
+    throw new Error(`Emparejamiento de textura rotada 22° falló: ${JSON.stringify(mRot)}`);
+  }
+
+  // Otra textura distinta NO debe dar falso positivo
+  const fWrong = texMod.warpImageIntoFrame(cardAtom, 320, 180, [[90, 32], [230, 32], [230, 142], [90, 142]]);
+  const mWrong = lib.matchFrame(fWrong);
+  if (mWrong.matched) {
+    throw new Error(`Textura ajena no debía coincidir con pcb-sw: ${JSON.stringify(mWrong)}`);
+  }
+
+  // Verificar integración en mediated.html, ost/classroom.js y holo.html
+  const medTxt = fs.readFileSync(path.join(webRoot, 'mediated.html'), 'utf8');
+  for (const tok of ['detectFiducials', 'buildPrintableFiducialSheetSvg', 'TextureLibrary', 'sel-vision-mode', 'btn-cap-tex', 'btn-dl-tags']) {
+    if (!medTxt.includes(tok)) throw new Error(`Falta integración visión (${tok}) en web/mediated.html`);
+  }
+  const ostCls2 = fs.readFileSync(path.join(webRoot, 'ost/classroom.js'), 'utf8');
+  if (!ostCls2.includes('onVision') || !ostCls2.includes('publishVisionEvent')) {
+    throw new Error('Falta soporte SSE de visión (Opción 4) en web/ost/classroom.js');
+  }
+  if (!holoHtml.includes('vision-lan-status') || !holoHtml.includes('onVision(')) {
+    throw new Error('Falta receptor SSE de visión (Opción 4) en web/holo.html');
+  }
+}
+console.log('[PASS] 37. Opción 2 — Reconocimiento de texturas FAST/BRIEF-128 + RANSAC validado (perspectiva, rotación 22°, 0 falsos positivos e integración UI)');

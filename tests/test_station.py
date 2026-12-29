@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import socket
 import sys
+import tempfile
 import threading
 import time
 import tracemalloc
@@ -23,6 +24,7 @@ if str(ROOT) not in sys.path:
 
 from hardware.ost_glasses.pi_zero_client.client_pi import build_hybrid_url
 from station.hand_bridge import detect_pinch_from_landmarks, select_active_hand, validate_palm_landmarks
+from station.vision_bridge import build_vision_event, load_template_manifest, post_vision_event, score_orb_homography_match
 from station.protocol import (
     ClassroomHub,
     ComplementaryImuFilter,
@@ -806,6 +808,93 @@ class TestParallaxMasterStation(unittest.TestCase):
             ctx_503.exception.close()
             for ds in dummy_subs:
                 srv.hub.unregister_sse(ds)
+        finally:
+            stop_ev.set()
+            srv.stop()
+            for t in threads:
+                t.join(timeout=1.5)
+
+    def test_vision_bridge_and_sse_channel(self) -> None:
+        """Opción 4: puente OpenCV/ORB, manifiesto seguro, /api/vision/event (auth) y difusión SSE."""
+        # 1. Puntuación ORB + RANSAC y validación de sobres parallax.vision.v1
+        weak = score_orb_homography_match(5, 40)
+        self.assertFalse(weak['matched'])
+        strong = score_orb_homography_match(24, 30)
+        self.assertTrue(strong['matched'])
+        self.assertGreaterEqual(strong['confidence'], 0.7)
+
+        ev = build_vision_event(
+            kind='texture',
+            event_id='tex-pcb-switch',
+            label='PCB Switch 1U',
+            lab='network',
+            confidence=strong['confidence'],
+            inliers=24,
+            corners_px=[[100, 80], [260, 82], [255, 210], [95, 205]],
+        )
+        self.assertEqual(ev['schema'], 'parallax.vision.v1')
+        with self.assertRaises(ValueError):
+            build_vision_event(kind='texture', event_id='bad', label='Hola\x1b[31m', confidence=0.9)
+
+        # 2. Manifiesto de texturas seguro (bloquea path traversal y archivos no-imagen)
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / 'pcb_switch.png').write_bytes(b'\x89PNG\r\n\x1a\n')
+            (tdir / 'notes.txt').write_text('ignorar', encoding='utf-8')
+            (tdir / 'manifest.json').write_text(json.dumps({
+                'templates': [
+                    {'id': 'pcb-1', 'file': 'pcb_switch.png', 'label': 'PCB Switch', 'lab': 'network'},
+                    {'id': 'escape', 'file': '../passwd.png', 'label': 'Malicioso'},
+                    {'id': 'txt', 'file': 'notes.txt', 'label': 'No imagen'},
+                ],
+            }), encoding='utf-8')
+            loaded = load_template_manifest(tdir)
+            self.assertEqual(len(loaded), 1)
+            self.assertEqual(loaded[0]['id'], 'pcb-1')
+            self.assertEqual(loaded[0]['lab'], 'network')
+
+        # 3. Loopback HTTP + SSE + controles de seguridad en /api/vision/event
+        web_root = ROOT / 'CABE_2R_UNC' / 'web'
+        token = 'vision-token-2026'
+        srv = ParallaxMasterServer(
+            web_root=web_root,
+            host='127.0.0.1',
+            http_port=0,
+            udp_imu_port=0,
+            udp_video_port=0,
+            multicast_group='',
+            session_id='aula-vis-01',
+            teacher_token=token,
+        )
+        srv.start()
+        stop_ev = threading.Event()
+        sse_events: list[dict] = []
+        threads: list[threading.Thread] = []
+        try:
+            base = f'http://127.0.0.1:{srv.http_port}'
+            t_sse, _ = self._start_sse_reader(f'{base}/api/events?role=student&id=vis-stu&session=aula-vis-01', stop_ev, sse_events)
+            threads.append(t_sse)
+            time.sleep(0.06)
+
+            # Cross-origin y DNS-rebinding sin token -> 403
+            c_cors, _ = self._post_json(f'{base}/api/vision/event', ev, {'Origin': 'https://evil.example'})
+            self.assertEqual(c_cors, 403)
+            c_reb, _ = self._post_json(f'{base}/api/vision/event', ev, {'Host': f'evil.local:{srv.http_port}'})
+            self.assertEqual(c_reb, 403)
+
+            # Publicación autorizada desde vision_bridge local -> 200 + SSE `vision` + /api/vision/latest
+            self.assertTrue(post_vision_event(base, ev, teacher_token=token))
+            deadline = time.time() + 1.5
+            while time.time() < deadline:
+                if any(e.get('type') == 'vision' and e['payload']['id'] == 'tex-pcb-switch' for e in sse_events):
+                    break
+                time.sleep(0.02)
+            self.assertTrue(any(e.get('type') == 'vision' and e['payload']['id'] == 'tex-pcb-switch' for e in sse_events))
+
+            with urllib.request.urlopen(f'{base}/api/vision/latest', timeout=2.0) as resp:
+                latest = json.loads(resp.read().decode('utf-8'))
+                self.assertEqual(latest['totalEvents'], 1)
+                self.assertEqual(latest['latest']['label'], 'PCB Switch 1U')
         finally:
             stop_ev.set()
             srv.stop()

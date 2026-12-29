@@ -1,6 +1,6 @@
 # Stack Tecnológico · Parallax XR
 
-Documento de referencia del stack tecnológico actualmente implementado en **Parallax XR (v2.6 — Parallax Workbench Entregas 1–3 + Multi-Mano)** — plataforma universitaria de experimentación científica en 3D, Realidad Aumentada (RA), Realidad Mediada (DR) y Lentes AR Ópticos (OST 45°).
+Documento de referencia del stack tecnológico actualmente implementado en **Parallax XR (v2.7 — Parallax Vision Fiduciales 6-DoF + Texturas ORB + Puente OpenCV + Workbench Entregas 1–3)** — plataforma universitaria de experimentación científica en 3D, Realidad Aumentada (RA), Realidad Mediada (DR) y Lentes AR Ópticos (OST 45°).
 
 > **Principios de diseño del stack:** 100% código abierto, **sin bundlers ni frameworks pesados**, **cero APIs comerciales de pago**, operación **offline-first** en aulas universitarias y cumplimiento estricto de seguridad y privacidad (`0 innerHTML`, `0 eval`, CSP por página).
 
@@ -14,7 +14,7 @@ flowchart TB
         WEB["HTML5 + CSS3 + ES Modules (Vanilla JS)"]
         GFX["Parallax Rendering Engine\nThree.js 0.170.0 · WebGL 2 · GLSL · PBR · PMREM"]
         XR["WebXR immersive-ar + XRHand\nQuick Look (iOS) · Scene Viewer (Android)"]
-        CV["Visión y Mediada en cliente\nMediaPipe 0.10.14 (WASM) · HSV · Homografía DLT"]
+        CV["Visión y Mediada en cliente\nMediaPipe 0.10.14 (2 manos) · HSV · Homografía DLT\nFiduciales 6-DoF · Texturas FAST/BRIEF-128 + RANSAC"]
         LABS["Motores científicos propios\nRobotics 2R · Network L1–L3 · Atomic IUPAC/NIST"]
         OST["Modo Óptico OST 45°\nMirror X · OLED #000 · Modos A/B1/B2"]
     end
@@ -23,7 +23,7 @@ flowchart TB
         HTTP["HTTP/1.1 + SSE (TCP_NODELAY)\nEstrategia Híbrida JSON"]
         UDP_IMU["Receptor UDP IMU PXIM (5005)\n100–200 Hz · MPU6050 / BNO085"]
         UDP_VID["Difusor UDP/Multicast PXF1 (5006)\nMJPEG anti-lag · 239.255.42.1"]
-        HB["Puente opcional cámara fija\nOpenCV + MediaPipe (Python)"]
+        HB["Puentes opcionales cámara fija\nOpenCV + MediaPipe (Manos) · ORB + ArUco (Visión)"]
     end
 
     subgraph HW["Hardware de Lentes OST (Fase 1 · $35–$85 USD)"]
@@ -33,7 +33,7 @@ flowchart TB
 
     subgraph DEVOPS["Build, Pruebas y Despliegue"]
         PY["Python 3 (generar.py · empaquetar.py · construir.py)\nglTF 2.0 (.glb) + Respaldo_3D.html + ZIP"]
-        TEST["Node.js 22+ + Python 3\n35 pruebas automatizadas (verificar.mjs + 8 unittest)"]
+        TEST["Node.js 22+ + Python 3\n37 pruebas automatizadas (verificar.mjs + 9 unittest)"]
         CI["GitHub Actions (mínimo privilegio)\nGitHub Pages HTTPS + _headers OWASP"]
     end
 
@@ -64,7 +64,7 @@ flowchart TB
 | **WebXR Device API** | `immersive-ar`, `local-floor`, `hit-test`, `hand-tracking` (`XRHand`), `dom-overlay` | Anclaje espacial sobre mesa y manipulación directa por pellizco (*pinch-to-grab*) en visores MR/RA y Android compatible. |
 | **AR Quick Look (iOS) / Scene Viewer (Android)** | Integrado vía `@google/model-viewer` + `.glb` dinámicos | Visualización RA móvil en iPhone/iPad (Safari) y Android sin instalar apps. |
 | **MediaPipe Tasks Vision** | `0.10.14` (WASM + `hand_landmarker.task`, carga diferida bajo demanda) | Seguimiento local simultáneo de hasta **2 manos** (21 puntos c/u) vía webcam para pellizco y gesto ✌️ en `holo.html` (estabilizado por `web/shared/handTracking.js`: validación anatómica + área 2D de palma, emparejamiento 2×2, filtro One-Euro, arbitraje automático de mano activa vs mano pasiva + botón `⇄ CAMBIAR (2)` y pellizco invariante a escala) y benchmark en `diagnostic.html` (descartado en perfil `LITE` CPU por 6.3 FPS en iPhone 8 Plus). |
-| **Visión por Computadora propia (JS puro)** | Sin OpenCV en navegador (`web/mediated/`) | Calibración plana proyectiva por **homografía DLT** de 4 esquinas con validación de 5 puntos (`homography.js`) y **segmentación HSV** con manejo seguro de oclusión (`hsv.js`) sobre el cuadro original. |
+| **Visión por Computadora propia (JS puro)** | Sin OpenCV en navegador (`web/mediated/`) | Calibración plana por **homografía DLT** de 4 esquinas (`homography.js`), **segmentación HSV** (`hsv.js`), **marcadores fiduciales 4×4 ParallaxTag con pose 6-DoF y hoja SVG imprimible** (`fiducials.js`) y **reconocimiento de texturas/láminas FAST-9 + BRIEF-128 rotado + RANSAC** (`textureMatcher.js`, ~2–5 ms/cuadro). |
 | **Realidad Disminuida (Focus DR)** | Canvas 2D / WebGL 2 (`web/mediated.html`, `web/diagnostic.html`) | Atenuación visual del entorno distractor aplicada *después* del análisis de visión para no degradar el tracking. |
 | **Sensores de dispositivo** | `DeviceOrientationEvent`, `DeviceMotionEvent` (`requestPermission()` en iOS) | Diagnóstico de sensores inerciales en Safari iOS (`web/diagnostic.html`). |
 
@@ -89,7 +89,7 @@ flowchart TB
 | **Estación Maestra Offline** | **Python 3** (100% biblioteca estándar: `http.server`, `socket`, `threading`, `struct`, `json`, `queue`, `hmac`, `secrets`) | Servidor LAN 0 Mbps Internet (`station/server.py`, `station/protocol.py`): HTTP/SSE con `TCP_NODELAY` y `Last-Event-ID` para **Estrategia Híbrida** + **Aula Workbench** (`/api/workbench/{claim,commit,snapshot}` con revisiones monotónicas y recuperación de clientes lentos; verificado a 2 y 25 clientes SSE en loopback), receptor **UDP IMU** (puerto `5005`) y difusor **UDP/Multicast** (puerto `5006`, `239.255.42.1`). |
 | **Protocolo IMU `PXIM`** | Binario little-endian 24 B (`<4sIffff`) o JSON sobre UDP (100–200 Hz) | Transmisión de baja latencia de orientación (`yaw, pitch, roll`) + distancia ToF (`tof_mm`) desde MPU6050 (con `ComplementaryImuFilter`) o BNO085. |
 | **Protocolo Video `PXF1`** | MJPEG fragmentado sobre UDP/Multicast (cabecera 14 B `<4sIHBBH`, MTU ≤ 1150 B) | Política de descarte inmediato de cuadros incompletos/atrasados para evitar latencia acumulativa (`< 30–40 ms`). |
-| **Simulador y Puente Visión** | `station/imu_simulator.py` (stdlib) + `station/hand_bridge.py` (**opcional:** `opencv-python` + `mediapipe`) | Emulación de lentes IMU a 100 Hz sin hardware físico y puente opcional para cámara USB fija del profesor a 30 FPS. |
+| **Simulador y Puentes Visión** | `station/imu_simulator.py` (stdlib) + `station/hand_bridge.py` + `station/vision_bridge.py` (**opcional:** `opencv-python` / `mediapipe`) | Emulación de lentes IMU a 100 Hz sin hardware físico, puente opcional de manos (2 manos) y puente avanzado **OpenCV ORB + RANSAC + ArUco** en la PC Maestra enviando detecciones `parallax.vision.v1` por `/api/vision/event` → SSE con `0%` carga en móvil. |
 | **Clientes Hardware (Referencia)** | **C++ / Arduino ESP32** (`parallax_ost_esp32s3.ino`) y **Python 3 Linux** (`client_pi.py`) | Firmware base para **ESP32-S3 + MPU6050 + OLED/IPS** y cliente **Raspberry Pi Zero 2 W + BNO085** (Kiosk Híbrido o RX `PXF1`). |
 
 ---
@@ -112,9 +112,9 @@ flowchart TB
 | Capa | Herramienta / Runtime | Qué hace |
 |---|---|---|
 | **Generación 3D offline** | **Python 3** stdlib (`CABE_2R_UNC/generar.py`) | Genera binarios **glTF 2.0 (`.glb`)** (`A.glb`, `B.glb`, `C.glb`, `AB.glb`) con validación de cabeceras, alineación, normales y dimensiones. |
-| **Empaquetado offline** | **Python 3** stdlib (`empaquetar.py`, `construir.py`) | Inyecta `view.js` y los 4 `.glb` en base64 para producir `Respaldo_3D.html` (100% autónomo) y construye `CABE_2R_UNC.zip` (50 archivos, con filtro anti-symlink y exclusión de secretos). |
-| **Suite de pruebas** | **Node.js 22+** (`tests/verificar.mjs`) + **Python 3.12+** (`tests/test_station.py` `unittest`) | **35 pruebas automatizadas**: sintaxis JS y módulo `holo.html`, FK/IK, Jacobiano/colisiones/Pick&Place, GLB dinámico, CSV + CWE-1236, QR ISO 18004, DLT/HSV, seguridad XSS/CSP/OWASP, perfiles PBR, simulador L1–L3, modelo atómico + ondas `1s..3d`, **0 fugas GPU (`geo=0, mat=0, tex=0`) en los 3 laboratorios + Workbench**, óptica OST, loopback HTTP+UDP + ensayo de escala 2/25 clientes SSE + pruebas adversarias CSRF/DNS-rebinding/concurrencia/fuzzing (`8` casos `unittest discover`), Entregas 1–3 de Parallax Workbench y estabilizador multi-mano (`handTracking.js`). |
-| **CI / CD y Hosting** | **GitHub Actions** (`.github/workflows/ci-pages.yml`) + **GitHub Pages** | Ejecuta build + 35 pruebas en `main`, `dev` y `feat/**` con privilegios mínimos (`permissions: {}`, `persist-credentials: false`) y despliega `CABE_2R_UNC/web/` en HTTPS (`https://iamone-jd.github.io/Parallax/`). Incluye `web/_headers` listo para Cloudflare Pages. |
+| **Empaquetado offline** | **Python 3** stdlib (`empaquetar.py`, `construir.py`) | Inyecta `view.js` y los 4 `.glb` en base64 para producir `Respaldo_3D.html` (100% autónomo) y construye `CABE_2R_UNC.zip` (52 archivos, con filtro anti-symlink y exclusión de secretos). |
+| **Suite de pruebas** | **Node.js 22+** (`tests/verificar.mjs`) + **Python 3.12+** (`tests/test_station.py` `unittest`) | **37 pruebas automatizadas**: sintaxis JS y módulo `holo.html`, FK/IK, Jacobiano/colisiones/Pick&Place, GLB dinámico, CSV + CWE-1236, QR ISO 18004, DLT/HSV, **fiduciales 4×4 6-DoF**, **texturas FAST/BRIEF-128 + RANSAC**, seguridad XSS/CSP/OWASP, perfiles PBR, simulador L1–L3, modelo atómico + ondas `1s..3d`, **0 fugas GPU (`geo=0, mat=0, tex=0`) en los 3 laboratorios + Workbench**, óptica OST, loopback HTTP+UDP + ensayo de escala 2/25 clientes SSE + visión SSE + pruebas adversarias CSRF/DNS-rebinding/concurrencia/fuzzing (`9` casos `unittest discover`), Entregas 1–3 de Parallax Workbench y estabilizador multi-mano (`handTracking.js`). |
+| **CI / CD y Hosting** | **GitHub Actions** (`.github/workflows/ci-pages.yml`) + **GitHub Pages** | Ejecuta build + 37 pruebas en `main`, `dev` y `feat/**` con privilegios mínimos (`permissions: {}`, `persist-credentials: false`) y despliega `CABE_2R_UNC/web/` en HTTPS (`https://iamone-jd.github.io/Parallax/`). Incluye `web/_headers` listo para Cloudflare Pages. |
 
 ---
 

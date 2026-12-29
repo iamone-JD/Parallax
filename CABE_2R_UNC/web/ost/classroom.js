@@ -193,6 +193,7 @@ export function createClassroomClient(callbacks = {}) {
         const msg = JSON.parse(ev.data);
         if (msg.type === 'workbench' && callbacks.onWorkbench) callbacks.onWorkbench(msg.payload);
         else if (msg.type === 'workbench_ack' && callbacks.onWorkbenchAck) callbacks.onWorkbenchAck(msg.payload);
+        else if (msg.type === 'vision' && callbacks.onVision) callbacks.onVision(msg.payload);
         else if (msg.type === 'state' && callbacks.onState) callbacks.onState(msg.payload);
         else if (msg.type === 'imu' && callbacks.onImu) callbacks.onImu(msg.payload);
         else if (msg.type === 'status' && callbacks.onStatus) callbacks.onStatus(msg.payload);
@@ -300,6 +301,22 @@ export function createClassroomClient(callbacks = {}) {
     }
   }
 
+  async function publishVisionEvent(eventObj, teacherToken = null) {
+    if (!lanAvailable || !eventObj) return false;
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (teacherToken) headers['X-Parallax-Teacher-Token'] = teacherToken;
+      const res = await fetch('/api/vision/event', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(eventObj),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
   return {
     getClientId: () => clientId,
     getSessionId: () => sessionId,
@@ -312,6 +329,7 @@ export function createClassroomClient(callbacks = {}) {
     publishState,
     publishImu,
     publishFrame,
+    publishVisionEvent,
     claimTeacherSession,
     fetchWorkbenchSnapshot,
     commitWorkbenchEnvelope,
